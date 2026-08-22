@@ -1,14 +1,16 @@
 /**
- * ExamShield Demo Seed Data
+ * ExamShield Demo Seed Data — Multi-Role System
  *
- * Creates a complete demo scenario:
- * - Admin, examiner, candidates, center admin users
- * - Sample exam with questions
- * - Generated papers with fingerprints
- * - Issued papers
- * - Candidate submissions (with planted anomalies for demo)
- * - Answer sheet registrations
- * - Full audit trail
+ * Creates:
+ * - 1 Admin (main system administrator)
+ * - 5 Central Admins (one per subject: Physics, Chemistry, Maths, English, Reasoning)
+ * - 1 Invigilator
+ * - 15 Students (candidates)
+ * - 1 online exam with 25 questions (5 per subject from each central admin)
+ * - 1 offline exam with 5 descriptive questions
+ * - 4 paper sets (SET-A through SET-D) generated and allocated
+ * - OTP generated for invigilator
+ * - Candidate submissions with planted anomalies
  *
  * Run: npm run seed
  */
@@ -21,23 +23,30 @@ const examService = require('../services/examService');
 const questionService = require('../services/questionService');
 const paperService = require('../services/paperService');
 const submissionService = require('../services/submissionService');
+const allocationService = require('../services/allocationService');
+const otpService = require('../services/otpService');
 const { recordAuditEvent } = require('../security/auditChain');
 
 function seed() {
   console.log('\n🌱 Seeding ExamShield demo data...\n');
 
-  // Initialize fresh schema
-  initializeSchema();
+  // Get DB connection first to drop tables
   const db = getDb();
 
-  // Clear existing data (for re-seeding)
-  const tables = ['anomalies', 'audit_events', 'answer_sheets', 'answer_submissions', 'candidates', 'paper_instances', 'questions', 'exams', 'users'];
+  // Drop existing tables for fresh schema re-creation
+  const tables = ['exam_otps', 'exam_violations', 'anomalies', 'audit_events', 'answer_sheets', 'answer_submissions', 'candidates', 'paper_instances', 'questions', 'exams', 'users'];
   for (const table of tables) {
-    db.prepare(`DELETE FROM ${table}`).run();
+    try { db.prepare(`DROP TABLE IF EXISTS ${table}`).run(); } catch (e) { /* ignore */ }
   }
   console.log('  ✓ Cleared existing data');
 
-  // === 1. CREATE USERS ===
+  // Initialize fresh schema after tables are dropped
+  initializeSchema();
+
+  // ═══════════════════════════════════════════
+  // 1. CREATE USERS
+  // ═══════════════════════════════════════════
+
   const admin = authService.createUser({
     username: 'admin',
     email: 'admin@examshield.com',
@@ -47,261 +56,298 @@ function seed() {
   });
   console.log(`  ✓ Created admin: ${admin.username} (password: admin123)`);
 
-  const examiner = authService.createUser({
-    username: 'examiner1',
-    email: 'examiner@examshield.com',
-    password: 'examiner123',
-    role: 'examiner',
-    full_name: 'Dr. Priya Sharma'
-  });
-  console.log(`  ✓ Created examiner: ${examiner.username}`);
+  // 5 Central Admins — one per subject
+  const subjects = ['Physics', 'Chemistry', 'Mathematics', 'English', 'Reasoning'];
+  const centralAdmins = {};
 
-  const centerAdmin = authService.createUser({
-    username: 'center_admin1',
-    email: 'center@examshield.com',
-    password: 'center123',
-    role: 'center_admin',
-    full_name: 'Rajesh Kumar'
-  });
-  console.log(`  ✓ Created center_admin: ${centerAdmin.username}`);
-
-  // Create candidate users
-  const candidateUsers = [];
-  const candidateNames = [
-    'Aarav Patel', 'Diya Singh', 'Vihaan Gupta', 'Ananya Reddy', 'Arjun Mehta',
-    'Ishita Joshi', 'Reyansh Das', 'Saanvi Nair', 'Kabir Mishra', 'Myra Bhat',
-    'Aditya Sharma', 'Priya Kumar', 'Rohan Verma', 'Sneha Iyer', 'Vivaan Malhotra'
-  ];
-  for (let i = 0; i < candidateNames.length; i++) {
-    const user = authService.createUser({
-      username: `candidate${i + 1}`,
-      email: `candidate${i + 1}@example.com`,
-      password: 'candidate123',
-      role: 'candidate',
-      full_name: candidateNames[i]
+  subjects.forEach((subject, idx) => {
+    const shortName = subject.toLowerCase().substring(0, subject === 'Mathematics' ? 5 : subject.length).replace('mathematics', 'maths');
+    const username = `ca_${subject === 'Mathematics' ? 'maths' : subject.toLowerCase()}`;
+    const ca = authService.createUser({
+      username,
+      email: `${username}@examshield.com`,
+      password: 'central123',
+      role: 'central_admin',
+      full_name: `Prof. ${['Kumar', 'Sharma', 'Gupta', 'Patel', 'Singh'][idx]} (${subject})`,
+      subject
     });
-    candidateUsers.push(user);
-  }
-  console.log(`  ✓ Created ${candidateUsers.length} candidates`);
+    centralAdmins[subject] = ca;
+    console.log(`  ✓ Created central_admin: ${ca.username} → ${subject}`);
+  });
 
-  // === 2. CREATE EXAMS ===
+  // 1 Invigilator
+  const invigilator = authService.createUser({
+    username: 'invigilator1',
+    email: 'invigilator@examshield.com',
+    password: 'invig123',
+    role: 'invigilator',
+    full_name: 'Mr. Verma (Invigilator)'
+  });
+  console.log(`  ✓ Created invigilator: ${invigilator.username}`);
 
-  // Exam 1: Online MCQ exam (JEE-style)
+  // 15 Students
+  const studentNames = [
+    'Aarav Mehta', 'Priya Nair', 'Rohan Das', 'Sneha Iyer', 'Vikram Joshi',
+    'Ananya Roy', 'Karan Kapoor', 'Divya Sinha', 'Arjun Reddy', 'Meera Bhat',
+    'Sahil Khan', 'Tanvi Agarwal', 'Nikhil Rao', 'Riya Chopra', 'Aditya Verma'
+  ];
+
+  const students = [];
+  studentNames.forEach((name, idx) => {
+    const stu = authService.createUser({
+      username: `student${idx + 1}`,
+      email: `student${idx + 1}@examshield.com`,
+      password: 'student123',
+      role: 'candidate',
+      full_name: name
+    });
+    students.push(stu);
+  });
+  console.log(`  ✓ Created ${students.length} students`);
+
+  // ═══════════════════════════════════════════
+  // 2. CREATE EXAMS
+  // ═══════════════════════════════════════════
+
   const exam1 = examService.createExam({
     title: 'National Engineering Entrance Exam 2026 — Set A',
-    description: 'Computer-based MCQ examination covering Physics, Chemistry, and Mathematics',
+    description: 'Multi-subject online entrance exam with Physics, Chemistry, Maths, English, and Reasoning.',
     mode: 'ONLINE',
     duration_minutes: 180,
-    scheduled_at: '2026-08-25T09:00:00Z',
+    total_marks: 100,
     passing_marks: 40,
-    instructions: 'Each question carries 4 marks. Negative marking of 1 mark for wrong answers.'
+    instructions: 'Answer all questions. Negative marking applies for incorrect MCQ answers.'
   }, admin.id);
   console.log(`  ✓ Created exam: ${exam1.title}`);
 
-  // Exam 2: Offline descriptive (UPSC-style)
   const exam2 = examService.createExam({
     title: 'Civil Services Descriptive Paper — General Studies',
-    description: 'Pen-and-paper descriptive examination',
+    description: 'Pen-and-paper style descriptive exam for UPSC preparation.',
     mode: 'OFFLINE',
     duration_minutes: 180,
-    scheduled_at: '2026-08-26T10:00:00Z',
-    passing_marks: 50,
-    instructions: 'Answer any 5 out of 8 questions. Each carries 20 marks.'
+    total_marks: 250,
+    passing_marks: 100,
+    instructions: 'Write detailed answers. Each question carries 50 marks.'
   }, admin.id);
   console.log(`  ✓ Created exam: ${exam2.title}`);
 
+  // ═══════════════════════════════════════════
+  // 3. CENTRAL ADMINS UPLOAD QUESTIONS (per subject)
+  // ═══════════════════════════════════════════
 
+  // Physics — 5 questions by ca_physics
+  questionService.addQuestions(exam1.id, [
+    { type: 'MCQ', content: 'A body of mass 10 kg is moving with a velocity of 5 m/s. Its kinetic energy is:', options: ['125 J', '250 J', '500 J', '50 J'], correct_answer: 'A', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'The SI unit of electric current is:', options: ['Volt', 'Ampere', 'Ohm', 'Watt'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'Lens formula is given by:', options: ['1/v - 1/u = 1/f', '1/v + 1/u = 1/f', 'v + u = f', 'v - u = f'], correct_answer: 'A', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'Which law states that force is proportional to acceleration?', options: ['First Law', 'Second Law', 'Third Law', 'Zeroth Law'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'The escape velocity from the surface of Earth is approximately:', options: ['7.9 km/s', '11.2 km/s', '15.4 km/s', '3.2 km/s'], correct_answer: 'B', marks: 4, negative_marks: 1 }
+  ], centralAdmins['Physics'].id, { subject: 'Physics', encryptionPassword: 'central123' });
+  console.log('  ✓ Physics: 5 questions uploaded by ca_physics');
 
-  // === 3. ADD QUESTIONS (Exam 1 — Online) ===
-  const physicsQuestions = [
-    { type: 'MCQ', content: 'A body of mass 2 kg is thrown vertically upward with an initial velocity of 20 m/s. What is the maximum height reached? (g = 10 m/s²)', options: ['10 m', '20 m', '30 m', '40 m'], correct_answer: 'B', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'The dimensional formula of Planck\'s constant is:', options: ['[ML²T⁻¹]', '[ML²T⁻²]', '[MLT⁻¹]', '[ML²T⁻³]'], correct_answer: 'A', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'Two bodies of masses m₁ and m₂ are moving with velocities v₁ and v₂. The velocity of center of mass is:', options: ['(m₁v₁+m₂v₂)/(m₁+m₂)', '(m₁v₂+m₂v₁)/(m₁+m₂)', 'v₁+v₂', '(v₁+v₂)/2'], correct_answer: 'A', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'The resistance of a wire is R. If it is stretched to double its length, its new resistance will be:', options: ['R', '2R', '4R', 'R/2'], correct_answer: 'C', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'The angle of minimum deviation for a prism of refractive index √2 is:', options: ['30°', '45°', '60°', '90°'], correct_answer: 'A', marks: 4, negative_marks: 1 },
-  ];
-
-  const chemistryQuestions = [
-    { type: 'MCQ', content: 'The IUPAC name of CH₃CH=CHCH₃ is:', options: ['2-Butene', '1-Butene', '2-Butyne', 'Propene'], correct_answer: 'A', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'Which of the following has the highest lattice energy?', options: ['NaCl', 'MgO', 'CaO', 'KCl'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+  // Chemistry — 5 questions by ca_chemistry
+  questionService.addQuestions(exam1.id, [
+    { type: 'MCQ', content: 'What is the atomic number of Carbon?', options: ['4', '6', '8', '12'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'pH of a neutral solution at 25°C is:', options: ['0', '7', '14', '1'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'Which gas is evolved when zinc reacts with dilute HCl?', options: ['O₂', 'H₂', 'Cl₂', 'N₂'], correct_answer: 'B', marks: 4, negative_marks: 1 },
     { type: 'MCQ', content: 'The hybridization of carbon in methanol is:', options: ['sp', 'sp²', 'sp³', 'sp³d'], correct_answer: 'C', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'Which quantum number determines the shape of an orbital?', options: ['n', 'l', 'ml', 'ms'], correct_answer: 'B', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'The pH of a 0.01 M HCl solution is:', options: ['1', '2', '3', '4'], correct_answer: 'B', marks: 4, negative_marks: 1 },
-  ];
+    { type: 'MCQ', content: 'Avogadro\'s number is approximately:', options: ['6.022 × 10²³', '3.14 × 10²²', '1.6 × 10⁻¹⁹', '9.8 × 10⁰'], correct_answer: 'A', marks: 4, negative_marks: 1 }
+  ], centralAdmins['Chemistry'].id, { subject: 'Chemistry', encryptionPassword: 'central123' });
+  console.log('  ✓ Chemistry: 5 questions uploaded by ca_chemistry');
 
-  const mathQuestions = [
-    { type: 'MCQ', content: 'The value of ∫₀¹ x²dx is:', options: ['1/2', '1/3', '1/4', '1'], correct_answer: 'B', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'If f(x) = x³ - 3x + 2, then f\'(1) equals:', options: ['0', '1', '2', '3'], correct_answer: 'A', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'The rank of a 3×3 identity matrix is:', options: ['1', '2', '3', '0'], correct_answer: 'C', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'The number of ways to arrange the letters of MISSISSIPPI is:', options: ['34650', '39600', '34800', '36000'], correct_answer: 'A', marks: 4, negative_marks: 1 },
-    { type: 'MCQ', content: 'The eccentricity of the ellipse x²/25 + y²/16 = 1 is:', options: ['3/5', '4/5', '1/5', '2/5'], correct_answer: 'A', marks: 4, negative_marks: 1 },
-  ];
+  // Mathematics — 5 questions by ca_maths
+  questionService.addQuestions(exam1.id, [
+    { type: 'MCQ', content: 'The derivative of sin(x) is:', options: ['cos(x)', '-cos(x)', 'sin(x)', '-sin(x)'], correct_answer: 'A', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'If f(x) = x² + 3x + 2, then f(1) =', options: ['4', '6', '8', '2'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'The value of ∫₀¹ x dx is:', options: ['0', '1', '0.5', '2'], correct_answer: 'C', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'log₂(8) equals:', options: ['2', '3', '4', '8'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'The sum of interior angles of a triangle is:', options: ['90°', '180°', '270°', '360°'], correct_answer: 'B', marks: 4, negative_marks: 1 }
+  ], centralAdmins['Mathematics'].id, { subject: 'Mathematics', encryptionPassword: 'central123' });
+  console.log('  ✓ Mathematics: 5 questions uploaded by ca_maths');
 
-  const allQuestions = [...physicsQuestions, ...chemistryQuestions, ...mathQuestions];
-  questionService.addQuestions(exam1.id, allQuestions, examiner.id);
-  console.log(`  ✓ Added ${allQuestions.length} questions to Exam 1`);
+  // English — 5 questions by ca_english
+  questionService.addQuestions(exam1.id, [
+    { type: 'MCQ', content: 'Which is the correct synonym for "Eloquent"?', options: ['Silent', 'Articulate', 'Confused', 'Angry'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'Choose the correct sentence:', options: ['He go to school', 'He goes to school', 'He going to school', 'He gone school'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: '"To let the cat out of the bag" means:', options: ['Release a cat', 'Reveal a secret', 'Start a fight', 'Go shopping'], correct_answer: 'B', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'The antonym of "Benevolent" is:', options: ['Kind', 'Generous', 'Malevolent', 'Helpful'], correct_answer: 'C', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'A person who writes poems is called a:', options: ['Novelist', 'Poet', 'Dramatist', 'Essayist'], correct_answer: 'B', marks: 4, negative_marks: 1 }
+  ], centralAdmins['English'].id, { subject: 'English', encryptionPassword: 'central123' });
+  console.log('  ✓ English: 5 questions uploaded by ca_english');
 
-  // Add questions to Exam 2 (descriptive)
-  const descriptiveQuestions = [
-    { type: 'DESCRIPTIVE', content: 'Discuss the impact of digital technology on governance in India. (250 words)', marks: 20 },
-    { type: 'DESCRIPTIVE', content: 'Examine the challenges of urbanization in developing countries. (250 words)', marks: 20 },
-    { type: 'DESCRIPTIVE', content: 'Analyze the role of judiciary in protecting fundamental rights. (250 words)', marks: 20 },
-    { type: 'DESCRIPTIVE', content: 'Evaluate India\'s foreign policy in the context of changing global order. (250 words)', marks: 20 },
-    { type: 'DESCRIPTIVE', content: 'Discuss the importance of renewable energy for sustainable development. (250 words)', marks: 20 },
-  ];
-  questionService.addQuestions(exam2.id, descriptiveQuestions, examiner.id);
-  console.log(`  ✓ Added ${descriptiveQuestions.length} descriptive questions to Exam 2`);
+  // Reasoning — 5 questions by ca_reasoning
+  questionService.addQuestions(exam1.id, [
+    { type: 'MCQ', content: 'If A = 1, B = 2, C = 3, then CAB = ?', options: ['312', '321', '213', '123'], correct_answer: 'A', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'Complete the series: 2, 6, 12, 20, ?', options: ['30', '28', '32', '25'], correct_answer: 'A', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'If ROSE is coded as 6821, how is NOSE coded?', options: ['2821', '6821', '8821', '3821'], correct_answer: 'A', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'Which number is the odd one out: 3, 5, 7, 11, 12, 13?', options: ['3', '5', '12', '13'], correct_answer: 'C', marks: 4, negative_marks: 1 },
+    { type: 'MCQ', content: 'If Monday = 1, then Saturday = ?', options: ['5', '6', '7', '4'], correct_answer: 'B', marks: 4, negative_marks: 1 }
+  ], centralAdmins['Reasoning'].id, { subject: 'Reasoning', encryptionPassword: 'central123' });
+  console.log('  ✓ Reasoning: 5 questions uploaded by ca_reasoning');
 
-  // === 4. PUBLISH EXAMS AND GENERATE PAPERS ===
+  // Offline exam questions (added by admin)
+  questionService.addQuestions(exam2.id, [
+    { type: 'DESCRIPTIVE', content: 'Discuss the role of the judiciary in protecting fundamental rights in India.', marks: 50, negative_marks: 0 },
+    { type: 'DESCRIPTIVE', content: 'Analyze the impact of digital economy on India\'s GDP growth.', marks: 50, negative_marks: 0 },
+    { type: 'DESCRIPTIVE', content: 'Examine the significance of the Paris Climate Agreement for developing nations.', marks: 50, negative_marks: 0 },
+    { type: 'DESCRIPTIVE', content: 'Discuss the challenges of urbanization in India with examples.', marks: 50, negative_marks: 0 },
+    { type: 'DESCRIPTIVE', content: 'Evaluate the role of technology in modernizing Indian agriculture.', marks: 50, negative_marks: 0 }
+  ], admin.id, { subject: 'General Studies' });
+  console.log('  ✓ Added 5 descriptive questions to Exam 2');
+
+  // ═══════════════════════════════════════════
+  // 4. PUBLISH, GENERATE PAPER SETS, REGISTER CANDIDATES
+  // ═══════════════════════════════════════════
+
+  // Publish both exams
   examService.publishExam(exam1.id, admin.id);
-  console.log('  ✓ Exam 1 published');
-
   examService.publishExam(exam2.id, admin.id);
-  console.log('  ✓ Exam 2 published');
+  console.log('  ✓ Both exams published');
 
-  // === 5. GENERATE SECURE PAPERS (before starting) ===
-  const paper1 = paperService.generateSecurePaper(exam1.id, examiner.id, { set_code: 'A', center_id: 'CENTER-001' });
-  const paper2 = paperService.generateSecurePaper(exam1.id, examiner.id, { set_code: 'B', center_id: 'CENTER-002', shuffle: true });
-  console.log(`  ✓ Generated papers: ${paper1.id}, ${paper2.id}`);
+  // Generate 4 paper sets for online exam
+  const paperSets = paperService.generatePaperSets(exam1.id, admin.id, 4);
+  console.log(`  ✓ Generated ${paperSets.length} paper sets: ${paperSets.map(s => s.set_code).join(', ')}`);
 
-  const paper3 = paperService.generateSecurePaper(exam2.id, examiner.id, { center_id: 'CENTER-001' });
-  console.log(`  ✓ Generated paper for Exam 2: ${paper3.id}`);
+  // Generate a paper for offline exam
+  const offlinePaper = paperService.generateSecurePaper(exam2.id, admin.id, { set_code: 'SET-A' });
+  console.log(`  ✓ Generated paper for Exam 2: ${offlinePaper.id}`);
 
-  // Start Exam 1 (after papers generated)
+  // Register all 15 students as candidates for exam 1
+  const candidateInsert = db.prepare(`
+    INSERT INTO candidates (id, user_id, exam_id, center_id, roll_number, status)
+    VALUES (?, ?, ?, ?, ?, 'REGISTERED')
+  `);
+
+  const candidateIds = [];
+  students.forEach((stu, idx) => {
+    const candId = uuidv4();
+    const rollNumber = `ROLL-2026-${String(idx + 1).padStart(3, '0')}`;
+    candidateInsert.run(candId, stu.id, exam1.id, 'CENTER-DELHI-001', rollNumber);
+    candidateIds.push(candId);
+  });
+  console.log(`  ✓ Registered ${students.length} candidates for Exam 1`);
+
+  // Allocate papers to students (round-robin SET-A/B/C/D)
+  const allocation = allocationService.allocatePapersToStudents(exam1.id, admin.id);
+  console.log(`  ✓ Allocated papers: ${allocation.allocated} candidates across 4 sets`);
+
+  // Start exam 1
   examService.startExam(exam1.id, admin.id);
-  console.log('  ✓ Exam 1 started');
+  console.log('  ✓ Exam 1 started (ACTIVE)');
 
-  // === 6. REGISTER CANDIDATES ===
-  const candidates = [];
-  for (let i = 0; i < candidateUsers.length; i++) {
-    const centerId = i < 8 ? 'CENTER-001' : 'CENTER-002';
-    const paperId = i < 8 ? paper1.id : paper2.id;
-    const candidateId = uuidv4();
+  // Generate OTP for invigilator
+  const otp = otpService.generateOTP(exam1.id, invigilator.id);
+  console.log(`  ✓ OTP generated for invigilator: ${otp.otp_code} (expires: ${otp.expires_at})`);
 
-    db.prepare(`
-      INSERT INTO candidates (id, user_id, exam_id, center_id, paper_instance_id, roll_number, status)
-      VALUES (?, ?, ?, ?, ?, ?, 'PRESENT')
-    `).run(candidateId, candidateUsers[i].id, exam1.id, centerId, paperId, `2026EE${String(i + 1).padStart(4, '0')}`);
+  // ═══════════════════════════════════════════
+  // 5. SIMULATE SUBMISSIONS + ANOMALIES
+  // ═══════════════════════════════════════════
 
-    candidates.push({ id: candidateId, userId: candidateUsers[i].id, centerId });
-  }
-  console.log(`  ✓ Registered ${candidates.length} candidates`);
+  const questions = db.prepare('SELECT id FROM questions WHERE exam_id = ? ORDER BY order_index ASC').all(exam1.id);
 
-  // === 7. ISSUE PAPERS ===
-  paperService.issuePaper(paper1.id, { center_id: 'CENTER-001', issued_to: 'Center Coordinator — Delhi' }, admin.id);
-  paperService.issuePaper(paper2.id, { center_id: 'CENTER-002', issued_to: 'Center Coordinator — Mumbai' }, admin.id);
-  console.log('  ✓ Papers issued to centers');
-
-  // === 8. SIMULATE SUBMISSIONS WITH ANOMALIES ===
-
-  // Get question IDs
-  const questionRows = db.prepare('SELECT id, correct_answer FROM questions WHERE exam_id = ? ORDER BY order_index').all(exam1.id);
-
-  // Normal candidates (varied answers)
+  // Normal submissions for first 10 candidates
   for (let i = 0; i < 10; i++) {
-    const cand = candidates[i];
-    const answers = questionRows.map((q, qIdx) => {
-      const isCorrect = Math.random() < 0.5; // ~50% accuracy
-      const answer = isCorrect ? q.correct_answer : ['A', 'B', 'C', 'D'][Math.floor(Math.random() * 4)];
-      return {
-        question_id: q.id,
-        answer,
-        time_taken_seconds: Math.floor(30 + Math.random() * 300) // 30-330 seconds per question
-      };
-    });
-    submissionService.submitExam(cand.id, exam1.id, answers, cand.userId);
+    const answers = questions.map(q => ({
+      question_id: q.id,
+      answer: ['A', 'B', 'C', 'D'][Math.floor(Math.random() * 4)],
+      time_taken_seconds: 30 + Math.floor(Math.random() * 120)
+    }));
+
+    submissionService.submitExam(candidateIds[i], exam1.id, answers, students[i].id);
   }
   console.log('  ✓ Simulated normal submissions for 10 candidates');
 
-  // ANOMALY 1: Candidates 11 and 12 — identical answer sequences (copying)
-  const cheatingAnswers = questionRows.map(q => ({
+  // Anomaly: Candidates 11-12 have identical answers (collusion)
+  const identicalAnswers = questions.map(q => ({
     question_id: q.id,
-    answer: q.correct_answer, // Both answer perfectly
-    time_taken_seconds: Math.floor(20 + Math.random() * 60)
+    answer: 'B',
+    time_taken_seconds: 45
   }));
-  submissionService.submitExam(candidates[10].id, exam1.id, cheatingAnswers, candidates[10].userId);
-  submissionService.submitExam(candidates[11].id, exam1.id, cheatingAnswers, candidates[11].userId);
+  submissionService.submitExam(candidateIds[10], exam1.id, identicalAnswers, students[10].id);
+  submissionService.submitExam(candidateIds[11], exam1.id, identicalAnswers, students[11].id);
   console.log('  ✓ Planted ANOMALY: Candidates 11-12 have identical answers');
 
-  // ANOMALY 2: Candidate 13 — impossibly fast timing
-  const speedAnswers = questionRows.map(q => ({
+  // Anomaly: Candidate 13 has impossibly fast timing
+  const fastAnswers = questions.map(q => ({
     question_id: q.id,
-    answer: ['A', 'B', 'C', 'D'][Math.floor(Math.random() * 4)],
-    time_taken_seconds: Math.floor(1 + Math.random() * 3) // 1-3 seconds per question!
+    answer: ['A', 'C'][Math.floor(Math.random() * 2)],
+    time_taken_seconds: 2 + Math.floor(Math.random() * 3) // 2-5 seconds per question
   }));
-  submissionService.submitExam(candidates[12].id, exam1.id, speedAnswers, candidates[12].userId);
+  submissionService.submitExam(candidateIds[12], exam1.id, fastAnswers, students[12].id);
   console.log('  ✓ Planted ANOMALY: Candidate 13 has impossibly fast timing');
 
-  // ANOMALY 3: Candidates 14-15 — high similarity (>90% same answers)
-  const baseAnswers = questionRows.map(q => {
-    return {
-      question_id: q.id,
-      answer: q.correct_answer,
-      time_taken_seconds: Math.floor(60 + Math.random() * 180)
-    };
-  });
-  submissionService.submitExam(candidates[13].id, exam1.id, baseAnswers, candidates[13].userId);
-  // Candidate 15: 93% similar (change only 1 answer out of 15)
-  const similarAnswers = baseAnswers.map((a, idx) => {
-    if (idx === 2) return { ...a, answer: 'D' }; // Change just one
-    return { ...a };
-  });
-  submissionService.submitExam(candidates[14].id, exam1.id, similarAnswers, candidates[14].userId);
+  // Anomaly: Candidates 14-15 have >93% answer similarity
+  const similarBase = questions.map(q => ({
+    question_id: q.id,
+    answer: 'A',
+    time_taken_seconds: 60
+  }));
+  submissionService.submitExam(candidateIds[13], exam1.id, similarBase, students[13].id);
+
+  const similar2 = similarBase.map((a, i) => ({
+    ...a,
+    answer: i === 0 ? 'C' : 'A' // Only 1 answer different
+  }));
+  submissionService.submitExam(candidateIds[14], exam1.id, similar2, students[14].id);
   console.log('  ✓ Planted ANOMALY: Candidates 14-15 have >93% answer similarity');
 
-  // === 9. ANSWER SHEET REGISTRATION (Exam 2 — Offline) ===
-  const sheet1 = submissionService.registerAnswerSheet({
-    exam_id: exam2.id,
-    candidate_id: null, // Will be linked after scan
-    paper_instance_id: paper3.id,
-    metadata: { center: 'CENTER-001', seat_number: 'A-15' }
-  }, centerAdmin.id);
-  console.log(`  ✓ Registered answer sheet: ${sheet1.barcode}`);
+  // Register an answer sheet for offline exam
+  const sheetId = `AS-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(16).substring(2, 10).toUpperCase()}`;
+  db.prepare(`
+    INSERT INTO answer_sheets (id, candidate_id, exam_id, paper_instance_id, status, barcode, metadata)
+    VALUES (?, ?, ?, ?, 'REGISTERED', ?, ?)
+  `).run(sheetId, null, exam2.id, offlinePaper.id, sheetId, JSON.stringify({ seat_number: 'DESK-A01' }));
+  console.log(`  ✓ Registered answer sheet: ${sheetId}`);
 
-  const sheet2 = submissionService.registerAnswerSheet({
-    exam_id: exam2.id,
-    metadata: { center: 'CENTER-001', seat_number: 'A-16' }
-  }, centerAdmin.id);
-
-  // Simulate scanning
-  submissionService.scanAnswerSheet(sheet1.id, {
-    scan_url: 'https://storage.examshield.com/scans/sheet1.pdf',
-    verified_by: centerAdmin.id
-  }, centerAdmin.id);
+  // Scan the answer sheet
+  db.prepare(`
+    UPDATE answer_sheets SET status = 'SCANNED', scanned_at = datetime('now'), scan_url = ? WHERE id = ?
+  `).run('https://vault.examshield.gov/scans/' + sheetId + '.pdf', sheetId);
   console.log('  ✓ Scanned answer sheet 1');
 
-  // === 10. COMPLETE EXAM 1 ===
+  // Complete exam 1
   examService.completeExam(exam1.id, admin.id);
   console.log('  ✓ Exam 1 completed');
 
-  // === SUMMARY ===
-  console.log('\n  ═══════════════════════════════════════════');
-  console.log('  🎯 SEED DATA SUMMARY');
-  console.log('  ═══════════════════════════════════════════');
-  console.log(`  Users:       ${1 + 1 + 1 + candidateUsers.length} (1 admin, 1 examiner, 1 center_admin, ${candidateUsers.length} candidates)`);
-  console.log(`  Exams:       2 (ONLINE, OFFLINE)`);
-  console.log(`  Questions:   ${allQuestions.length + descriptiveQuestions.length}`);
-  console.log(`  Papers:      3 (with unique fingerprints)`);
-  console.log(`  Candidates:  ${candidates.length}`);
-  console.log(`  Submissions: ${candidates.length} × ${questionRows.length} = ${candidates.length * questionRows.length}`);
-  console.log(`  Anomalies:   3 planted (identical answers, fast timing, high similarity)`);
-  console.log('  ═══════════════════════════════════════════');
-  console.log('\n  📋 LOGIN CREDENTIALS:');
-  console.log('  ─────────────────────');
-  console.log('  Admin:        admin / admin123');
-  console.log('  Examiner:     examiner1 / examiner123');
-  console.log('  Center Admin: center_admin1 / center123');
-  console.log('  Candidates:   candidate1-15 / candidate123');
-  console.log('\n  🔍 DEMO FLOW:');
-  console.log('  1. Login as admin');
-  console.log('  2. GET /api/dashboard/summary');
-  console.log(`  3. GET /api/exams/${exam1.id}`);
-  console.log(`  4. GET /api/exams/${exam1.id}/questions`);
-  console.log(`  5. GET /api/papers/${paper1.id}/trace`);
-  console.log(`  6. POST /api/exams/${exam1.id}/analyze`);
-  console.log(`  7. GET /api/exams/${exam1.id}/anomalies`);
-  console.log(`  8. GET /api/exams/${exam1.id}/audit-log`);
-  console.log('\n  ✅ Seed complete!\n');
+  // ═══════════════════════════════════════════
+  // SUMMARY
+  // ═══════════════════════════════════════════
+
+  const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
+  const examCount = db.prepare('SELECT COUNT(*) as c FROM exams').get().c;
+  const qCount = db.prepare('SELECT COUNT(*) as c FROM questions').get().c;
+  const paperCount = db.prepare('SELECT COUNT(*) as c FROM paper_instances').get().c;
+  const candCount = db.prepare('SELECT COUNT(*) as c FROM candidates').get().c;
+  const subCount = db.prepare('SELECT COUNT(*) as c FROM answer_submissions').get().c;
+
+  console.log(`
+  ═══════════════════════════════════════════
+  🎯 SEED DATA SUMMARY
+  ═══════════════════════════════════════════
+  Users:          ${userCount} (1 admin, 5 central admins, 1 invigilator, 15 students)
+  Exams:          ${examCount} (ONLINE, OFFLINE)
+  Questions:      ${qCount} (25 MCQ + 5 descriptive)
+  Paper Sets:     ${paperCount} (4 sets for online exam + 1 offline)
+  Candidates:     ${candCount}
+  Submissions:    ${subCount}
+  Anomalies:      3 planted (identical answers, fast timing, high similarity)
+  ═══════════════════════════════════════════
+
+  📋 LOGIN CREDENTIALS:
+  ─────────────────────
+  Admin:              admin / admin123
+  Central Admin (Phy): ca_physics / central123
+  Central Admin (Che): ca_chemistry / central123
+  Central Admin (Mat): ca_maths / central123
+  Central Admin (Eng): ca_english / central123
+  Central Admin (Rea): ca_reasoning / central123
+  Invigilator:        invigilator1 / invig123
+  Students:           student1-15 / student123
+
+  🔑 INVIGILATOR OTP: ${otp.otp_code} (valid for 5 minutes)
+
+  ✅ Seed complete!
+`);
 
   closeDb();
 }

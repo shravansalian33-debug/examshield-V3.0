@@ -63,12 +63,12 @@ export function RoleBadge({ role }) {
   switch (role) {
     case 'admin':
       return <Badge variant="danger">SYSTEM ADMIN</Badge>;
-    case 'examiner':
-      return <Badge variant="purple">EXAMINER</Badge>;
-    case 'center_admin':
-      return <Badge variant="warning">CENTER ADMIN</Badge>;
+    case 'central_admin':
+      return <Badge variant="purple">CENTRAL ADMIN</Badge>;
+    case 'invigilator':
+      return <Badge variant="warning">INVIGILATOR</Badge>;
     case 'candidate':
-      return <Badge variant="cyan">CANDIDATE</Badge>;
+      return <Badge variant="cyan">STUDENT</Badge>;
     default:
       return <Badge variant="muted">{role}</Badge>;
   }

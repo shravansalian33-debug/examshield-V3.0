@@ -6,23 +6,25 @@ const { getDb } = require('../database/db');
 const SALT_ROUNDS = 10;
 
 /**
- * Register a new user (admin use).
+ * Register a new user.
+ * For central_admin role, `subject` is required (e.g., 'Physics', 'Chemistry').
  */
-function createUser({ username, email, password, role, full_name }) {
+function createUser({ username, email, password, role, full_name, subject }) {
   const db = getDb();
   const id = uuidv4();
   const password_hash = bcrypt.hashSync(password, SALT_ROUNDS);
 
   db.prepare(`
-    INSERT INTO users (id, username, email, password_hash, role, full_name)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(id, username, email, password_hash, role, full_name || null);
+    INSERT INTO users (id, username, email, password_hash, role, full_name, subject)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(id, username, email, password_hash, role, full_name || null, subject || null);
 
-  return { id, username, email, role, full_name };
+  return { id, username, email, role, full_name, subject: subject || null };
 }
 
 /**
  * Authenticate user and return JWT token.
+ * JWT payload includes subject for central_admin role filtering.
  */
 function login(username, password) {
   const db = getDb();
@@ -37,8 +39,13 @@ function login(username, password) {
     return { success: false, message: 'Invalid credentials' };
   }
 
+  const tokenPayload = { userId: user.id, role: user.role };
+  if (user.role === 'central_admin' && user.subject) {
+    tokenPayload.subject = user.subject;
+  }
+
   const token = jwt.sign(
-    { userId: user.id, role: user.role },
+    tokenPayload,
     process.env.JWT_SECRET,
     { expiresIn: process.env.JWT_EXPIRES_IN || '24h' }
   );
@@ -51,7 +58,8 @@ function login(username, password) {
       username: user.username,
       email: user.email,
       role: user.role,
-      full_name: user.full_name
+      full_name: user.full_name,
+      subject: user.subject || null
     }
   };
 }
@@ -61,7 +69,7 @@ function login(username, password) {
  */
 function getUserById(userId) {
   const db = getDb();
-  return db.prepare('SELECT id, username, email, role, full_name, created_at FROM users WHERE id = ?').get(userId);
+  return db.prepare('SELECT id, username, email, role, full_name, subject, created_at FROM users WHERE id = ?').get(userId);
 }
 
 module.exports = { createUser, login, getUserById };

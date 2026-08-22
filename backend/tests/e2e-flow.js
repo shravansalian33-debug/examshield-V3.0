@@ -96,8 +96,8 @@ async function run() {
   // 8. Get questions as candidate (should hide answers)
   {
     const candLogin = await request('POST', '/api/auth/login', {
-      username: 'candidate1',
-      password: 'candidate123'
+      username: 'student1',
+      password: 'student123'
     });
     const candToken = candLogin.data.token;
     const { data } = await request('GET', `/api/exams/${examId}/questions`, null, candToken);
@@ -161,8 +161,8 @@ async function run() {
   // 13. Test authorization — candidate shouldn't access audit log
   {
     const candLogin = await request('POST', '/api/auth/login', {
-      username: 'candidate1',
-      password: 'candidate123'
+      username: 'student1',
+      password: 'student123'
     });
     const { status } = await request('GET', `/api/exams/${examId}/audit-log`, null, candLogin.data.token);
     assert(status === 403, `Authorization: candidate blocked from audit log (${status})`);

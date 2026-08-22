@@ -4,41 +4,46 @@ import {
   FolderLock,
   FileKey2,
   Terminal,
-  AlertTriangle,
   History,
   ShieldAlert,
-  Server
+  Server,
+  Shield
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
 export function Sidebar({ currentView, setCurrentView }) {
   const { user } = useAuth();
-  const isAdminOrExaminer = user?.role === 'admin' || user?.role === 'examiner';
 
   const navItems = [
     {
       id: 'dashboard',
       label: 'Security Dashboard',
       icon: LayoutDashboard,
-      roles: ['admin', 'examiner', 'center_admin', 'candidate']
+      roles: ['admin']
     },
     {
       id: 'exams',
       label: 'Exams & Vault',
       icon: FolderLock,
-      roles: ['admin', 'examiner', 'center_admin', 'candidate']
+      roles: ['admin', 'central_admin']
     },
     {
       id: 'papers',
       label: 'Paper Traceability',
       icon: FileKey2,
-      roles: ['admin', 'examiner', 'center_admin']
+      roles: ['admin']
+    },
+    {
+      id: 'invigilator',
+      label: 'Invigilator Monitor',
+      icon: Shield,
+      roles: ['admin', 'invigilator']
     },
     {
       id: 'execution',
       label: 'Exam Execution',
       icon: Terminal,
-      roles: ['admin', 'examiner', 'center_admin', 'candidate']
+      roles: ['candidate']
     },
     {
       id: 'anomalies',
@@ -46,7 +51,7 @@ export function Sidebar({ currentView, setCurrentView }) {
       icon: ShieldAlert,
       badge: 'DETECTOR',
       badgeColor: 'danger',
-      roles: ['admin', 'examiner']
+      roles: ['admin']
     },
     {
       id: 'audit',
@@ -54,7 +59,7 @@ export function Sidebar({ currentView, setCurrentView }) {
       icon: History,
       badge: 'CHAIN',
       badgeColor: 'cyan',
-      roles: ['admin', 'examiner']
+      roles: ['admin']
     }
   ];
 

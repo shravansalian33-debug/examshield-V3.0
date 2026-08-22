@@ -1,15 +1,19 @@
 import { apiRequest } from './client';
 
 export const questionsApi = {
-  addQuestions: async (examId, questions) => {
+  addQuestions: async (examId, questions, encryptionPassword = null) => {
     return apiRequest(`/exams/${examId}/questions`, {
       method: 'POST',
-      body: { questions }
+      body: { questions, encryption_password: encryptionPassword }
     });
   },
 
   getQuestions: async (examId) => {
     return apiRequest(`/exams/${examId}/questions`);
+  },
+
+  getSubjects: async (examId) => {
+    return apiRequest(`/exams/${examId}/subjects`);
   },
 
   generateSecurePaper: async (examId, options = {}) => {

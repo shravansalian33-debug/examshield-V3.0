@@ -34,8 +34,8 @@ function recordViolation({ exam_id, candidate_id, violation_type, question_id, v
   );
 
   let newStatus = candidate.status;
-  // If max violations reached (typically 3), expel the candidate and lock out the exam
-  if (violation_count >= 3) {
+  // 1-STRIKE POLICY: any violation immediately expels the candidate
+  if (violation_count >= 1) {
     newStatus = 'EXPELLED';
     db.prepare("UPDATE candidates SET status = 'EXPELLED' WHERE id = ?").run(candidate_id);
 

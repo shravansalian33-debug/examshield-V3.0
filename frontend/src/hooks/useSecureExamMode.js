@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { examsApi } from '../api/exams';
 import { useNotification } from '../context/NotificationContext';
 
-export const MAX_VIOLATIONS = 3;
+export const MAX_VIOLATIONS = 1;
 const COOLDOWN_MS = 3000;
 
 export function useSecureExamMode(examId, candidateId, onTerminated) {
@@ -69,13 +69,12 @@ export function useSecureExamMode(examId, candidateId, onTerminated) {
       if (res && res.status === 'EXPELLED') {
         setIsTerminated(true);
         if (onTerminated) onTerminated();
-        showToast('danger', 'Security Protocol Violation', 'Max violations reached. Exam has been automatically terminated.');
+        showToast('danger', 'EXAMINATION TERMINATED', 'Security violation detected. Your exam has been immediately terminated.');
       } else {
-        if (nextCount === 1) {
-          showToast('warning', 'Security Warning (1/3)', 'Warning: You have left the examination window/fullscreen mode. This incident has been recorded.');
-        } else if (nextCount === 2) {
-          showToast('warning', 'Security Warning (2/3)', 'Second security violation detected. One more violation may terminate your examination.');
-        }
+        // 1-strike policy: terminate immediately regardless
+        setIsTerminated(true);
+        if (onTerminated) onTerminated();
+        showToast('danger', 'EXAMINATION TERMINATED', 'Security violation detected. Your exam has been immediately terminated.');
       }
     } catch (err) {
       console.error('Failed to record violation:', err.message);

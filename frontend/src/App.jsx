@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from './context/AuthContext';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
@@ -9,6 +9,7 @@ import { ExamsView } from './views/ExamsView';
 import { ExamDetailView } from './views/ExamDetailView';
 import { SecurePaperView } from './views/SecurePaperView';
 import { ExecutionView } from './views/ExecutionView';
+import { InvigilatorView } from './views/InvigilatorView';
 import { AnomalyCenterView } from './views/AnomalyCenterView';
 import { AuditTrailView } from './views/AuditTrailView';
 import { RefreshCw } from 'lucide-react';
@@ -18,6 +19,21 @@ export function App() {
   const [currentView, setCurrentView] = useState('dashboard');
   const [selectedExamId, setSelectedExamId] = useState(null);
   const [selectedPaperId, setSelectedPaperId] = useState(null);
+
+  // Auto-redirect user based on their role
+  useEffect(() => {
+    if (user) {
+      if (user.role === 'admin') {
+        setCurrentView('dashboard');
+      } else if (user.role === 'central_admin') {
+        setCurrentView('exams');
+      } else if (user.role === 'invigilator') {
+        setCurrentView('invigilator');
+      } else if (user.role === 'candidate') {
+        setCurrentView('execution');
+      }
+    }
+  }, [user]);
 
   if (loading) {
     return (
@@ -37,7 +53,6 @@ export function App() {
 
   const handleSelectExam = (examId) => {
     setSelectedExamId(examId);
-    // Stay in exams view or go to detail
   };
 
   const handleBackToExams = () => {
@@ -86,6 +101,10 @@ export function App() {
 
           {currentView === 'execution' && (
             <ExecutionView selectedExamId={selectedExamId} />
+          )}
+
+          {currentView === 'invigilator' && (
+            <InvigilatorView />
           )}
 
           {currentView === 'anomalies' && (

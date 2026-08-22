@@ -1,11 +1,14 @@
 const { v4: uuidv4 } = require('uuid');
 const { getDb } = require('../database/db');
 const { recordAuditEvent } = require('../security/auditChain');
+const { encryptQuestion } = require('./encryptionService');
 
 /**
  * Add questions to an exam (batch or single).
+ * Central admins can only add questions for their assigned subject.
+ * Questions are encrypted with the uploader's password for tamper evidence.
  */
-function addQuestions(examId, questions, userId) {
+function addQuestions(examId, questions, userId, { subject, encryptionPassword } = {}) {
   const db = getDb();
 
   // Verify exam exists and is in DRAFT
@@ -16,8 +19,8 @@ function addQuestions(examId, questions, userId) {
   }
 
   const insert = db.prepare(`
-    INSERT INTO questions (id, exam_id, type, content, options, correct_answer, marks, negative_marks, order_index)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO questions (id, exam_id, type, content, options, correct_answer, marks, negative_marks, order_index, subject, uploaded_by, encrypted_content, encryption_key_hash)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   // Get current max order_index
@@ -28,13 +31,30 @@ function addQuestions(examId, questions, userId) {
     items.forEach((q, i) => {
       const id = uuidv4();
       const orderIndex = q.order_index ?? (maxOrder + i + 1);
+      const questionSubject = q.subject || subject || null;
+
+      // Encrypt the question content if a password is provided
+      let encryptedContent = null;
+      let encryptionKeyHash = null;
+      if (encryptionPassword) {
+        const result = encryptQuestion(q.content, encryptionPassword);
+        encryptedContent = result.encrypted;
+        encryptionKeyHash = result.keyHash;
+      }
+
       insert.run(
         id, examId, q.type || 'MCQ', q.content,
         q.options ? JSON.stringify(q.options) : null,
         q.correct_answer || null,
-        q.marks || 1, q.negative_marks || 0, orderIndex
+        q.marks || 1, q.negative_marks || 0, orderIndex,
+        questionSubject, userId,
+        encryptedContent, encryptionKeyHash
       );
-      created.push({ id, exam_id: examId, type: q.type || 'MCQ', content: q.content, order_index: orderIndex });
+      created.push({
+        id, exam_id: examId, type: q.type || 'MCQ',
+        content: q.content, order_index: orderIndex,
+        subject: questionSubject, uploaded_by: userId
+      });
     });
     return created;
   });
@@ -49,7 +69,7 @@ function addQuestions(examId, questions, userId) {
     exam_id: examId,
     actor_id: userId,
     event_type: 'QUESTIONS_ADDED',
-    metadata: { count: created.length, totalMarks }
+    metadata: { count: created.length, totalMarks, subject: subject || 'mixed' }
   });
 
   return created;
@@ -57,11 +77,29 @@ function addQuestions(examId, questions, userId) {
 
 /**
  * Get questions for an exam.
- * For candidates: hides correct_answer.
+ * - Admin: sees all questions from all subjects
+ * - Central admin: sees only their own subject's questions
+ * - Candidate: hides correct_answer, sees only allocated paper order
  */
-function getQuestions(examId, includeAnswers = false) {
+function getQuestions(examId, { includeAnswers = false, subjectFilter = null, uploadedByFilter = null } = {}) {
   const db = getDb();
-  const questions = db.prepare('SELECT * FROM questions WHERE exam_id = ? ORDER BY order_index ASC').all(examId);
+
+  let query = 'SELECT * FROM questions WHERE exam_id = ?';
+  const params = [examId];
+
+  if (subjectFilter) {
+    query += ' AND subject = ?';
+    params.push(subjectFilter);
+  }
+
+  if (uploadedByFilter) {
+    query += ' AND uploaded_by = ?';
+    params.push(uploadedByFilter);
+  }
+
+  query += ' ORDER BY order_index ASC';
+
+  const questions = db.prepare(query).all(...params);
 
   return questions.map(q => {
     const parsed = {
@@ -71,8 +109,20 @@ function getQuestions(examId, includeAnswers = false) {
     if (!includeAnswers) {
       delete parsed.correct_answer;
     }
+    // Don't expose encrypted content or key hash to frontend
+    delete parsed.encrypted_content;
+    delete parsed.encryption_key_hash;
     return parsed;
   });
 }
 
-module.exports = { addQuestions, getQuestions };
+/**
+ * Get distinct subjects that have questions for an exam.
+ */
+function getExamSubjects(examId) {
+  const db = getDb();
+  const rows = db.prepare('SELECT DISTINCT subject, COUNT(*) as count FROM questions WHERE exam_id = ? AND subject IS NOT NULL GROUP BY subject').all(examId);
+  return rows;
+}
+
+module.exports = { addQuestions, getQuestions, getExamSubjects };

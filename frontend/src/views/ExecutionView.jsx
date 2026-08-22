@@ -88,59 +88,69 @@ export function ExecutionView({ selectedExamId }) {
     loadExams();
   }, []);
 
-  // Load Current Exam & Questions
+  // Load Current Exam & Questions & Candidate Details
   useEffect(() => {
-    if (!currentExamId) return;
+    if (!currentExamId || !user) return;
 
-    async function loadExamData() {
+    async function loadData() {
       setLoading(true);
+      setCandidateLoading(true);
       try {
-        const [exData, qData] = await Promise.all([
-          examsApi.getById(currentExamId),
-          questionsApi.getQuestions(currentExamId).catch(() => ({ questions: [] }))
-        ]);
+        const exData = await examsApi.getById(currentExamId);
         setCurrentExam(exData);
-        setQuestions(qData.questions || []);
         setSubmittedSuccess(false);
 
         if (exData.mode === 'OFFLINE') {
           setActiveTab('OFFLINE');
+          const qData = await questionsApi.getQuestions(currentExamId).catch(() => ({ questions: [] }));
+          setQuestions(qData.questions || []);
+
+          try {
+            const res = await examsApi.getCandidateAttempt(currentExamId);
+            setCandidate(res.candidate);
+          } catch (e) {
+            setCandidate({
+              id: `cand-${user.username}-${currentExamId.substring(0, 4)}`,
+              user_id: user.id,
+              exam_id: currentExamId,
+              status: 'PRESENT',
+              roll_number: 'DEMO-ROLL'
+            });
+          }
         } else {
           setActiveTab('ONLINE');
+          if (user.role === 'candidate') {
+            const paperRes = await examsApi.getMyPaper(currentExamId);
+            setQuestions(paperRes.questions || []);
+            setCandidate(paperRes.candidate);
+            if (!paperRes.questions || paperRes.questions.length === 0) {
+              showToast('warning', 'Paper Not Allocated', 'Your question paper set has not been allocated by the administrator yet.');
+            }
+          } else {
+            const qData = await questionsApi.getQuestions(currentExamId).catch(() => ({ questions: [] }));
+            setQuestions(qData.questions || []);
+            try {
+              const res = await examsApi.getCandidateAttempt(currentExamId);
+              setCandidate(res.candidate);
+            } catch (e) {
+              setCandidate({
+                id: `cand-${user.username}-${currentExamId.substring(0, 4)}`,
+                user_id: user.id,
+                exam_id: currentExamId,
+                status: 'PRESENT',
+                roll_number: 'DEMO-ROLL'
+              });
+            }
+          }
         }
       } catch (err) {
-        showToast('danger', 'Failed to load exam questions', err.message);
+        showToast('danger', 'Failed to load exam data', err.message);
       } finally {
         setLoading(false);
-      }
-    }
-    loadExamData();
-  }, [currentExamId]);
-
-  // Load candidate mapping for current user
-  useEffect(() => {
-    if (!currentExamId || !user) return;
-
-    async function loadCandidate() {
-      setCandidateLoading(true);
-      try {
-        const res = await examsApi.getCandidateAttempt(currentExamId);
-        setCandidate(res.candidate);
-      } catch (err) {
-        console.warn('Candidate registration not found in DB:', err.message);
-        // Fallback context for non-candidate accounts (admin/examiner testing)
-        setCandidate({
-          id: `cand-${user.username}-${currentExamId.substring(0, 4)}`,
-          user_id: user.id,
-          exam_id: currentExamId,
-          status: 'PRESENT',
-          roll_number: 'DEMO-ROLL'
-        });
-      } finally {
         setCandidateLoading(false);
       }
     }
-    loadCandidate();
+    loadData();
   }, [currentExamId, user]);
 
   // Timer timestamp-based calculations
@@ -491,13 +501,15 @@ export function ExecutionView({ selectedExamId }) {
               )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => secureMode.startSecureExam(examContainerRef.current, true)}
-                  style={{ padding: '0.7rem 1.5rem' }}
-                >
-                  Bypass Fullscreen (Demo Mode)
-                </button>
+                {user?.role !== 'candidate' && (
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => secureMode.startSecureExam(examContainerRef.current, true)}
+                    style={{ padding: '0.7rem 1.5rem' }}
+                  >
+                    Bypass Fullscreen (Demo Mode)
+                  </button>
+                )}
                 <button
                   className="btn btn-primary"
                   onClick={() => secureMode.startSecureExam(examContainerRef.current)}

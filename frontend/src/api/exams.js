@@ -48,6 +48,46 @@ export const examsApi = {
     });
   },
 
+  // Paper set generation (admin)
+  generatePaperSets: async (id) => {
+    return apiRequest(`/exams/${id}/generate-sets`, {
+      method: 'POST'
+    });
+  },
+
+  // Paper allocation to students (admin)
+  allocatePapers: async (id) => {
+    return apiRequest(`/exams/${id}/allocate`, {
+      method: 'POST'
+    });
+  },
+
+  // Get student's allocated paper
+  getMyPaper: async (id) => {
+    return apiRequest(`/exams/${id}/my-paper`);
+  },
+
+  // Get all allocations (admin)
+  getAllocations: async (id) => {
+    return apiRequest(`/exams/${id}/allocations`);
+  },
+
+  // OTP management
+  generateOTP: async (id, invigilatorId) => {
+    return apiRequest(`/exams/${id}/generate-otp`, {
+      method: 'POST',
+      body: { invigilator_id: invigilatorId }
+    });
+  },
+
+  verifyOTP: async (id, otpCode) => {
+    return apiRequest(`/exams/${id}/verify-otp`, {
+      method: 'POST',
+      body: { otp_code: otpCode }
+    });
+  },
+
+  // Secure exam mode
   getCandidateAttempt: async (id) => {
     return apiRequest(`/exams/${id}/candidate`);
   },

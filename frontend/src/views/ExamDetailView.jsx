@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   FolderLock,
   Clock,
-  Award,
   Layers,
   FileKey2,
   Play,
@@ -15,10 +14,10 @@ import {
   EyeOff,
   RefreshCw,
   Sparkles,
-  UserCheck,
   Users,
   Lock,
-  Shield
+  Shield,
+  KeyRound
 } from 'lucide-react';
 import { examsApi } from '../api/exams';
 import { questionsApi } from '../api/questions';
@@ -32,19 +31,26 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
   const [exam, setExam] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [candidates, setCandidates] = useState([]);
+  const [subjectsList, setSubjectsList] = useState([]);
+  const [allocations, setAllocations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
 
   // Modals
   const [showAddQuestionsModal, setShowAddQuestionsModal] = useState(false);
-  const [showGeneratePaperModal, setShowGeneratePaperModal] = useState(false);
+  const [showGenerateSetsModal, setShowGenerateSetsModal] = useState(false);
   const [showAnswers, setShowAnswers] = useState(false);
+  const [showOtpModal, setShowOtpModal] = useState(false);
   
   // Security monitoring
   const [selectedCandidate, setSelectedCandidate] = useState(null);
   const [candidateViolations, setCandidateViolations] = useState([]);
   const [loadingViolations, setLoadingViolations] = useState(false);
   const [showViolationsModal, setShowViolationsModal] = useState(false);
+
+  // OTP State
+  const [generatedOtp, setGeneratedOtp] = useState(null);
+  const [selectedInvigilator, setSelectedInvigilator] = useState('invigilator1');
 
   // Question form
   const [newQuestion, setNewQuestion] = useState({
@@ -56,19 +62,14 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
     optionD: '',
     correct_answer: 'A',
     marks: 4,
-    negative_marks: 1
-  });
-
-  // Generate Paper options
-  const [paperOptions, setPaperOptions] = useState({
-    set_code: 'A',
-    center_id: 'CENTER-001',
-    shuffle: false
+    negative_marks: 1,
+    encryptionPassword: 'central123'
   });
 
   const { showToast } = useNotification();
   const { user } = useAuth();
-  const isAdminOrExaminer = user?.role === 'admin' || user?.role === 'examiner';
+  const isAdmin = user?.role === 'admin';
+  const isCentralAdmin = user?.role === 'central_admin';
 
   const fetchExamDetails = async () => {
     setLoading(true);
@@ -80,12 +81,18 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
       setExam(examData);
       setQuestions(qData.questions || []);
 
-      if (isAdminOrExaminer) {
+      if (isAdmin) {
         try {
-          const candRes = await examsApi.getCandidates(examId);
+          const [candRes, subRes, allocRes] = await Promise.all([
+            examsApi.getCandidates(examId),
+            questionsApi.getSubjects(examId).catch(() => ({ subjects: [] })),
+            examsApi.getAllocations(examId).catch(() => ({ allocations: [] }))
+          ]);
           setCandidates(candRes.candidates || []);
+          setSubjectsList(subRes.subjects || []);
+          setAllocations(allocRes.allocations || []);
         } catch (cErr) {
-          console.warn('Failed to retrieve candidates list:', cErr.message);
+          console.warn('Failed to retrieve full admin metadata:', cErr.message);
         }
       }
     } catch (err) {
@@ -95,6 +102,7 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
     }
   };
 
+  // Safe fix for final keyword syntax
   useEffect(() => {
     if (examId) fetchExamDetails();
   }, [examId]);
@@ -166,13 +174,14 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
       options: newQuestion.type === 'MCQ' ? [newQuestion.optionA, newQuestion.optionB, newQuestion.optionC, newQuestion.optionD] : null,
       correct_answer: newQuestion.correct_answer,
       marks: parseInt(newQuestion.marks) || 1,
-      negative_marks: parseFloat(newQuestion.negative_marks) || 0
+      negative_marks: parseFloat(newQuestion.negative_marks) || 0,
+      subject: isCentralAdmin ? user.subject : 'System General'
     };
 
     setActionLoading(true);
     try {
-      await questionsApi.addQuestions(examId, [payload]);
-      showToast('success', 'Question Added', 'Question locked in examination repository');
+      await questionsApi.addQuestions(examId, [payload], newQuestion.encryptionPassword);
+      showToast('success', 'Question Added (Encrypted)', 'Question locked and encrypted in repository');
       setShowAddQuestionsModal(false);
       setNewQuestion({
         type: 'MCQ',
@@ -183,7 +192,8 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
         optionD: '',
         correct_answer: 'A',
         marks: 4,
-        negative_marks: 1
+        negative_marks: 1,
+        encryptionPassword: 'central123'
       });
       fetchExamDetails();
     } catch (err) {
@@ -193,17 +203,44 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
     }
   };
 
-  const handleGeneratePaper = async (e) => {
-    e.preventDefault();
+  // Generate 4 Sets
+  const handleGenerateSets = async () => {
     setActionLoading(true);
     try {
-      const generated = await questionsApi.generateSecurePaper(examId, paperOptions);
-      showToast('success', 'Secure Paper Generated', `Paper ${generated.id} sealed with SHA-256 fingerprint`);
-      setShowGeneratePaperModal(false);
-      if (setSelectedPaperId) setSelectedPaperId(generated.id);
-      setCurrentView('papers');
+      const res = await examsApi.generatePaperSets(examId);
+      showToast('success', 'Sealed Paper Sets Created', `Successfully generated 4 sets (SET A-D)`);
+      setShowGenerateSetsModal(false);
+      fetchExamDetails();
     } catch (err) {
-      showToast('danger', 'Paper Generation Failed', err.message);
+      showToast('danger', 'Failed to generate sets', err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Allocate Papers Round-Robin
+  const handleAllocatePapers = async () => {
+    setActionLoading(true);
+    try {
+      const res = await examsApi.allocatePapers(examId);
+      showToast('success', 'Paper Sets Distributed', res.message);
+      fetchExamDetails();
+    } catch (err) {
+      showToast('danger', 'Allocation Failed', err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // OTP Generation
+  const handleGenerateOtp = async () => {
+    setActionLoading(true);
+    try {
+      const res = await examsApi.generateOTP(examId, selectedInvigilator);
+      setGeneratedOtp(res);
+      showToast('success', 'OTP Generated', `Authorized launcher token created`);
+    } catch (err) {
+      showToast('danger', 'OTP Generation Failed', err.message);
     } finally {
       setActionLoading(false);
     }
@@ -247,63 +284,73 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
         </div>
 
         {/* Dynamic Lifecycle State Machine Action Bar */}
-        {isAdminOrExaminer && (
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            {exam.status === 'DRAFT' && (
-              <>
-                <button className="btn btn-secondary btn-sm" onClick={() => setShowAddQuestionsModal(true)}>
-                  <PlusCircle size={14} /> Add Question
-                </button>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {isCentralAdmin && exam.status === 'DRAFT' && (
+            <button className="btn btn-primary btn-sm" onClick={() => setShowAddQuestionsModal(true)}>
+              <PlusCircle size={14} /> Upload {user.subject} Question
+            </button>
+          )}
+
+          {isAdmin && (
+            <>
+              {exam.status === 'DRAFT' && (
                 <button className="btn btn-primary btn-sm" onClick={handlePublish} disabled={actionLoading || questions.length === 0}>
                   <CheckCircle2 size={14} /> Publish Exam
                 </button>
-              </>
-            )}
+              )}
 
-            {exam.status === 'PUBLISHED' && (
-              <>
-                <button className="btn btn-secondary btn-sm" onClick={() => setShowGeneratePaperModal(true)}>
-                  <FileKey2 size={14} /> Generate Sealed Paper
-                </button>
-                <button className="btn btn-success btn-sm" onClick={handleStart} disabled={actionLoading}>
-                  <Play size={14} /> Start Exam (Active)
-                </button>
-              </>
-            )}
+              {exam.status === 'PUBLISHED' && (
+                <>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setShowGenerateSetsModal(true)}>
+                    <FileKey2 size={14} /> Generate 4 Paper Sets
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleAllocatePapers}
+                    disabled={allocations.length > 0 || questions.length === 0}
+                  >
+                    <Users size={14} /> Allocate Papers
+                  </button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setShowOtpModal(true)}>
+                    <KeyRound size={14} /> Invigilator OTP
+                  </button>
+                  <button className="btn btn-success btn-sm" onClick={handleStart} disabled={actionLoading || allocations.length === 0}>
+                    <Play size={14} /> Start Exam (Active)
+                  </button>
+                </>
+              )}
 
-            {exam.status === 'ACTIVE' && (
-              <>
-                <button className="btn btn-primary btn-sm" onClick={() => setCurrentView('execution')}>
-                  <Play size={14} /> Open Execution Deck
-                </button>
-                <button className="btn btn-danger btn-sm" onClick={handleComplete} disabled={actionLoading}>
-                  <CheckCircle2 size={14} /> Complete Exam
-                </button>
-              </>
-            )}
+              {exam.status === 'ACTIVE' && (
+                <>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setShowOtpModal(true)}>
+                    <KeyRound size={14} /> View OTP Code
+                  </button>
+                  <button className="btn btn-primary btn-sm" onClick={() => setCurrentView('invigilator')}>
+                    <Shield size={14} /> Open Live Monitor
+                  </button>
+                  <button className="btn btn-danger btn-sm" onClick={handleComplete} disabled={actionLoading}>
+                    <CheckCircle2 size={14} /> Complete Exam
+                  </button>
+                </>
+              )}
 
-            {exam.status === 'COMPLETED' && (
-              <>
-                <button className="btn btn-danger btn-sm" onClick={() => setCurrentView('anomalies')}>
-                  <ShieldAlert size={14} /> Run Anomaly Analysis
-                </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => setCurrentView('audit')}>
-                  <History size={14} /> Audit Trail
-                </button>
-              </>
-            )}
-          </div>
-        )}
+              {exam.status === 'COMPLETED' && (
+                <>
+                  <button className="btn btn-danger btn-sm" onClick={() => setCurrentView('anomalies')}>
+                    <ShieldAlert size={14} /> Run Anomaly Analysis
+                  </button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setCurrentView('audit')}>
+                    <History size={14} /> Audit Trail
+                  </button>
+                </>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* Meta Specs Grid */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: '1rem'
-        }}
-      >
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
         <div className="card" style={{ padding: '1rem' }}>
           <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700 }}>EXAM ID</span>
           <div className="font-mono" style={{ fontSize: '0.8rem', color: 'var(--accent-cyan)', marginTop: '0.2rem' }}>
@@ -312,7 +359,9 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
         </div>
 
         <div className="card" style={{ padding: '1rem' }}>
-          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700 }}>TOTAL QUESTIONS / MARKS</span>
+          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+            {isCentralAdmin ? `${user.subject} Questions` : 'TOTAL QUESTIONS / MARKS'}
+          </span>
           <div style={{ fontSize: '1.1rem', fontWeight: 800, marginTop: '0.2rem' }}>
             {questions.length} Questions • {exam.total_marks || 0} Marks
           </div>
@@ -326,25 +375,76 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
         </div>
       </div>
 
-      {/* Description & Instructions */}
-      <Card title="Security Parameters & Instructions" icon={FolderLock}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.85rem' }}>
-          <div>
-            <span style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>Overview: </span>
-            <span>{exam.description || 'Standard examination protocol.'}</span>
+      {/* Subject-Wise Upload Status Matrix (Admin Only) */}
+      {isAdmin && (
+        <Card title="Central Admins Question Upload Matrix" icon={Layers}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '1rem', marginTop: '0.5rem' }}>
+            {['Physics', 'Chemistry', 'Mathematics', 'English', 'Reasoning'].map(sub => {
+              const matched = subjectsList.find(s => s.subject === sub);
+              const count = matched ? matched.count : 0;
+              return (
+                <div key={sub} style={{
+                  padding: '1rem',
+                  background: 'var(--bg-secondary)',
+                  border: count >= 5 ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-subtle)',
+                  borderRadius: '6px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.25rem'
+                }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>{sub.toUpperCase()}</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800 }}>{count} / 5 <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 450 }}>Qns</span></div>
+                  <div style={{ fontSize: '0.7rem', marginTop: '0.25rem', color: count >= 5 ? 'var(--status-success)' : 'var(--status-warning)' }}>
+                    {count >= 5 ? '✓ Ready (Encrypted)' : '⚠ Awaiting Upload'}
+                  </div>
+                </div>
+              );
+            })}
           </div>
-          {exam.instructions && (
-            <div style={{ background: 'var(--bg-input)', padding: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}>
-              <span style={{ fontWeight: 700, color: 'var(--accent-cyan)', display: 'block', marginBottom: '0.25rem' }}>Instructions:</span>
-              <p style={{ margin: 0, color: 'var(--text-primary)' }}>{exam.instructions}</p>
-            </div>
-          )}
-        </div>
-      </Card>
+        </Card>
+      )}
 
-      {/* Candidate Security & Monitoring Deck */}
-      {isAdminOrExaminer && (
-        <Card title="Candidate Security & Status Monitor" icon={Shield}>
+      {/* Generated Paper Sets (Admin Only) */}
+      {isAdmin && allocations.length > 0 && (
+        <Card title="Distributed Cryptographic Paper Sets" icon={FileKey2}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.75rem', marginTop: '0.5rem' }}>
+            {['SET-A', 'SET-B', 'SET-C', 'SET-D'].map(set => {
+              const matches = allocations.filter(a => a.paper_set === set);
+              const fingerprint = matches[0]?.fingerprint || 'Pending Assembly';
+              return (
+                <div key={set} style={{
+                  padding: '0.75rem 1rem',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: '6px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '1rem'
+                }}>
+                  <div>
+                    <span className="badge badge-cyan" style={{ fontSize: '0.75rem', fontWeight: 800 }}>{set}</span>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: '0.75rem' }}>
+                      Allocated Students: <strong>{matches.length}</strong>
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span>Fingerprint:</span>
+                    <code style={{ color: 'var(--accent-cyan)', background: 'var(--bg-primary)', padding: '0.2rem 0.4rem', borderRadius: '4px' }}>
+                      {fingerprint.substring(0, 16)}...
+                    </code>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      {/* Candidate Security & Monitoring Deck (Admin Only) */}
+      {isAdmin && (
+        <Card title="Student Security & Tab Violation Monitor" icon={Shield}>
           {candidates.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
               No candidates registered or present in this exam vault.
@@ -356,10 +456,10 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
                   <tr>
                     <th>Roll Number</th>
                     <th>Candidate Name</th>
-                    <th>Center ID</th>
+                    <th>Paper Set</th>
                     <th>Security Status</th>
-                    <th>Violations Count</th>
-                    <th>Infraction Logs</th>
+                    <th>Violations Log</th>
+                    <th>Infraction Details</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -371,28 +471,31 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
                     let badgeClass = 'badge-success';
                     
                     if (isExpelled) {
-                      statusLabel = '🔴 TERMINATED';
+                      statusLabel = '🔴 TERMINATED (Expelled)';
                       badgeClass = 'badge-critical';
-                    } else if (count >= 2) {
-                      statusLabel = `🟡 WARNING (${count}/3)`;
-                      badgeClass = 'badge-danger';
-                    } else if (count === 1) {
-                      statusLabel = `🟡 WARNING (1/3)`;
-                      badgeClass = 'badge-warning';
+                    } else if (count >= 1) {
+                      statusLabel = `🔴 VIOLATED (Terminated)`;
+                      badgeClass = 'badge-critical';
                     } else if (cand.status === 'REGISTERED') {
                       statusLabel = '⚪ REGISTERED';
                       badgeClass = 'badge-muted';
                     }
 
+                    // Look up paper allocation set
+                    const alloc = allocations.find(a => a.id === cand.id);
+                    const setCode = alloc ? alloc.paper_set : 'Unallocated';
+
                     return (
                       <tr key={cand.id}>
                         <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{cand.roll_number || 'N/A'}</td>
                         <td>{cand.full_name || cand.username}</td>
-                        <td style={{ fontFamily: 'var(--font-mono)' }}>{cand.center_id || 'N/A'}</td>
+                        <td>
+                          <span className="badge badge-cyan">{setCode}</span>
+                        </td>
                         <td>
                           <span className={`badge ${badgeClass}`}>{statusLabel}</span>
                         </td>
-                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{count} / {MAX_VIOLATIONS}</td>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{count} / 1 Strike</td>
                         <td>
                           <button
                             className="btn btn-secondary btn-sm"
@@ -415,30 +518,23 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
 
       {/* Question Repository */}
       <Card
-        title={`Locked Question Repository (${questions.length})`}
+        title={isCentralAdmin ? `Locked ${user.subject} Question Repository` : `Locked Question Repository (${questions.length})`}
         icon={Layers}
         extra={
-          isAdminOrExaminer && (
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button
-                className="btn btn-secondary btn-sm"
-                onClick={() => setShowAnswers(!showAnswers)}
-              >
-                {showAnswers ? <EyeOff size={14} /> : <Eye size={14} />}
-                <span>{showAnswers ? 'Hide Answers' : 'Reveal Answer Keys'}</span>
-              </button>
-              {exam.status === 'DRAFT' && (
-                <button className="btn btn-primary btn-sm" onClick={() => setShowAddQuestionsModal(true)}>
-                  <PlusCircle size={14} /> Add Question
-                </button>
-              )}
-            </div>
-          )
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => setShowAnswers(!showAnswers)}
+            >
+              {showAnswers ? <EyeOff size={14} /> : <Eye size={14} />}
+              <span>{showAnswers ? 'Hide Answers' : 'Reveal Answer Keys'}</span>
+            </button>
+          </div>
         }
       >
         {questions.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-            No questions loaded in this vault. Add questions to enable publishing.
+            No questions uploaded yet. Upload questions to enable publishing.
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
@@ -455,14 +551,14 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
                   gap: '0.65rem'
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justify_content: 'space-between' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <span className="badge badge-cyan">Q{idx + 1}</span>
-                    <span className="badge badge-purple">{q.type}</span>
+                    <span className="badge badge-purple">{q.subject || 'General'}</span>
+                    <span className="badge badge-muted">{q.type}</span>
                   </div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                     Weight: <strong style={{ color: 'var(--text-primary)' }}>{q.marks} Mark(s)</strong>
-                    {q.negative_marks > 0 && <span> (Neg: -{q.negative_marks})</span>}
                   </div>
                 </div>
 
@@ -508,31 +604,43 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
       <Modal
         isOpen={showAddQuestionsModal}
         onClose={() => setShowAddQuestionsModal(false)}
-        title="Add Question to Vault Repository"
+        title={`Add Encrypted Question for Subject: ${isCentralAdmin ? user.subject : 'General'}`}
         footer={
           <>
             <button className="btn btn-secondary" onClick={() => setShowAddQuestionsModal(false)}>
               Cancel
             </button>
             <button className="btn btn-primary" onClick={handleAddQuestion} disabled={actionLoading}>
-              Save Question
+              Save Question (Encrypt)
             </button>
           </>
         }
       >
         <form onSubmit={handleAddQuestion} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <div className="form-group">
-            <label className="form-label">Question Type</label>
-            <select
-              className="form-select"
-              value={newQuestion.type}
-              onChange={(e) => setNewQuestion({ ...newQuestion, type: e.target.value })}
-            >
-              <option value="MCQ">Multiple Choice Question (MCQ)</option>
-              <option value="DESCRIPTIVE">Descriptive / Essay</option>
-              <option value="NUMERICAL">Numerical Value</option>
-              <option value="TRUE_FALSE">True / False</option>
-            </select>
+            <label className="form-label">Subject (Read-Only)</label>
+            <input
+              type="text"
+              className="form-input"
+              value={isCentralAdmin ? user.subject : 'System General'}
+              disabled
+              style={{ background: 'var(--bg-secondary)', color: 'var(--text-muted)' }}
+            />
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Encryption Key Password (credentials protection)</label>
+            <input
+              type="password"
+              className="form-input"
+              value={newQuestion.encryptionPassword}
+              onChange={(e) => setNewQuestion({ ...newQuestion, encryptionPassword: e.target.value })}
+              placeholder="Password to encrypt this question set"
+              required
+            />
+            <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+              Using separate credentials protects uploader privacy. Admin will auto-assemble sets using Master keys.
+            </p>
           </div>
 
           <div className="form-group">
@@ -605,62 +713,83 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
         </form>
       </Modal>
 
-      {/* Generate Paper Modal */}
+      {/* Generate sets modal */}
       <Modal
-        isOpen={showGeneratePaperModal}
-        onClose={() => setShowGeneratePaperModal(false)}
-        title="Generate Cryptographically Sealed Paper Instance"
+        isOpen={showGenerateSetsModal}
+        onClose={() => setShowGenerateSetsModal(false)}
+        title="Assemble and Shuffle 4 Question Paper Sets"
         footer={
           <>
-            <button className="btn btn-secondary" onClick={() => setShowGeneratePaperModal(false)}>
+            <button className="btn btn-secondary" onClick={() => setShowGenerateSetsModal(false)}>
               Cancel
             </button>
-            <button className="btn btn-primary" onClick={handleGeneratePaper} disabled={actionLoading}>
-              Generate & Seal Paper
+            <button className="btn btn-primary" onClick={handleGenerateSets} disabled={actionLoading}>
+              Assemble SET A-D
             </button>
           </>
         }
       >
-        <form onSubmit={handleGeneratePaper} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            Generating a paper assigns a unique instance ID and computes an immutable SHA-256 cryptographic fingerprint of the question set.
+            This will combine questions from all 5 Central Admins, verify encryption integrity, and generate 4 shuffled sets (SET-A, SET-B, SET-C, SET-D) sealed with SHA-256 fingerprints.
           </p>
+        </div>
+      </Modal>
 
+      {/* OTP Modal */}
+      <Modal
+        isOpen={showOtpModal}
+        onClose={() => setShowOtpModal(false)}
+        title="Invigilator OTP Launch Gateway"
+        footer={
+          <button className="btn btn-secondary" onClick={() => setShowOtpModal(false)}>
+            Close
+          </button>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           <div className="form-group">
-            <label className="form-label">Set Code / Series</label>
-            <input
-              type="text"
-              className="form-input"
-              value={paperOptions.set_code}
-              onChange={(e) => setPaperOptions({ ...paperOptions, set_code: e.target.value })}
-              placeholder="e.g. A, B, or C"
-            />
+            <label className="form-label">Select Target Invigilator</label>
+            <select
+              className="form-select"
+              value={selectedInvigilator}
+              onChange={(e) => setSelectedInvigilator(e.target.value)}
+            >
+              <option value="invigilator1">Mr. Verma (invigilator1)</option>
+            </select>
           </div>
 
-          <div className="form-group">
-            <label className="form-label">Target Examination Center</label>
-            <input
-              type="text"
-              className="form-input"
-              value={paperOptions.center_id}
-              onChange={(e) => setPaperOptions({ ...paperOptions, center_id: e.target.value })}
-              placeholder="e.g. CENTER-DELHI-001"
-            />
-          </div>
+          <button className="btn btn-primary" onClick={handleGenerateOtp} disabled={actionLoading}>
+            Generate 6-Digit Launch OTP
+          </button>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <input
-              type="checkbox"
-              id="shuffle"
-              checked={paperOptions.shuffle}
-              onChange={(e) => setPaperOptions({ ...paperOptions, shuffle: e.target.checked })}
-              style={{ width: '16px', height: '16px' }}
-            />
-            <label htmlFor="shuffle" style={{ fontSize: '0.85rem', cursor: 'pointer' }}>
-              Shuffle Question Sequence (Generates unique randomized order)
-            </label>
-          </div>
-        </form>
+          {generatedOtp && (
+            <div style={{
+              background: 'var(--bg-secondary)',
+              border: '2px dashed var(--accent-cyan)',
+              borderRadius: '8px',
+              padding: '1.5rem',
+              textAlign: 'center',
+              marginTop: '0.5rem'
+            }}>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>
+                INVIGILATOR AUTHORIZATION CODE (OTP)
+              </span>
+              <div style={{
+                fontSize: '2.5rem',
+                fontWeight: 900,
+                color: 'var(--accent-cyan)',
+                letterSpacing: '0.2em',
+                margin: '0.5rem 0'
+              }}>
+                {generatedOtp.otp_code}
+              </div>
+              <span style={{ fontSize: '0.7rem', color: 'var(--status-warning)' }}>
+                ⚠ Valid for 5 minutes. Provide to invigilator for launch.
+              </span>
+            </div>
+          )}
+        </div>
       </Modal>
 
       {/* Security Violations Log Modal */}
@@ -676,23 +805,17 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
       >
         {selectedCandidate && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div
-              style={{
-                background: 'rgba(239, 68, 68, 0.08)',
-                border: '1px solid rgba(239, 68, 68, 0.25)',
-                borderRadius: '8px',
-                padding: '0.85rem',
-                fontSize: '0.85rem'
-              }}
-            >
-              <div>
-                Candidate Name: <strong>{selectedCandidate.full_name || selectedCandidate.username}</strong>
-              </div>
-              <div style={{ marginTop: '0.2rem' }}>
-                Roll Number: <span className="font-mono" style={{ fontWeight: 700 }}>{selectedCandidate.roll_number}</span> | Center: <span className="font-mono">{selectedCandidate.center_id}</span>
-              </div>
-              <div style={{ marginTop: '0.2rem', color: selectedCandidate.status === 'EXPELLED' ? 'var(--status-danger)' : 'var(--status-warning)' }}>
-                Current Status: <strong>{selectedCandidate.status === 'EXPELLED' ? 'LOCKED_EXPELLED' : 'ACTIVE_WARNING'}</strong>
+            <div style={{
+              background: 'rgba(239, 68, 68, 0.08)',
+              border: '1px solid rgba(239, 68, 68, 0.25)',
+              borderRadius: '8px',
+              padding: '0.85rem',
+              fontSize: '0.85rem'
+            }}>
+              <div>Candidate Name: <strong>{selectedCandidate.full_name || selectedCandidate.username}</strong></div>
+              <div style={{ marginTop: '0.2rem' }}>Roll Number: <span className="font-mono" style={{ fontWeight: 700 }}>{selectedCandidate.roll_number}</span></div>
+              <div style={{ marginTop: '0.2rem', color: 'var(--status-danger)' }}>
+                Current Status: <strong>{selectedCandidate.status === 'EXPELLED' ? 'LOCKED_EXPELLED' : 'TERMINATED_VIOLATION'}</strong>
               </div>
             </div>
 
@@ -718,20 +841,7 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
                   <tbody>
                     {candidateViolations.map((v, index) => {
                       let typeLabel = v.violation_type;
-                      let typeClass = 'badge-warning';
-                      if (v.violation_type === 'TAB_SWITCH') {
-                        typeLabel = 'TAB_SWITCH';
-                        typeClass = 'badge-danger';
-                      } else if (v.violation_type === 'FULLSCREEN_EXIT') {
-                        typeLabel = 'FULLSCREEN_EXIT';
-                        typeClass = 'badge-critical';
-                      }
-
-                      let parsedMeta = {};
-                      try {
-                        parsedMeta = JSON.parse(v.metadata || '{}');
-                      } catch (e) {}
-
+                      let typeClass = 'badge-critical';
                       return (
                         <tr key={v.id || index}>
                           <td style={{ fontFamily: 'var(--font-mono)' }}>
@@ -740,13 +850,9 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
                           <td>
                             <span className={`badge ${typeClass}`}>{typeLabel}</span>
                           </td>
-                          <td style={{ fontWeight: 700 }}>
-                            {v.violation_count} / {MAX_VIOLATIONS}
-                          </td>
+                          <td style={{ fontWeight: 700 }}>1 Strike (Terminated)</td>
                           <td style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-                            {parsedMeta.screenResolution ? `Res: ${parsedMeta.screenResolution}` : ''}
-                            {parsedMeta.trigger ? ` | Source: ${parsedMeta.trigger}` : ''}
-                            {parsedMeta.state ? ` | State: ${parsedMeta.state}` : ''}
+                            {JSON.stringify(v.metadata)}
                           </td>
                         </tr>
                       );

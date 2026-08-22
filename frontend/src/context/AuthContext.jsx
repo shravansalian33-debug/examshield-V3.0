@@ -4,11 +4,15 @@ import { authApi } from '../api/auth';
 const AuthContext = createContext(null);
 
 export const DEMO_USERS = [
-  { label: 'Admin (System)', username: 'admin', password: 'admin123', role: 'admin', description: 'Full access to lifecycle, audit, and anomaly center' },
-  { label: 'Examiner (Dr. Priya)', username: 'examiner1', password: 'examiner123', role: 'examiner', description: 'Question creation, paper generation & review' },
-  { label: 'Center Admin (Delhi)', username: 'center_admin1', password: 'center123', role: 'center_admin', description: 'Physical paper issuance & offline answer-sheet scans' },
-  { label: 'Candidate 1 (Aarav)', username: 'candidate1', password: 'candidate123', role: 'candidate', description: 'Online exam taker & submission test' },
-  { label: 'Candidate 11 (Planted)', username: 'candidate11', password: 'candidate123', role: 'candidate', description: 'Simulated collusion participant' }
+  { label: 'Admin (Main)', username: 'admin', password: 'admin123', role: 'admin', description: 'Full access: create exams, assemble papers, allocate, generate OTPs' },
+  { label: 'Central Admin — Physics', username: 'ca_physics', password: 'central123', role: 'central_admin', description: 'Upload Physics questions (encrypted, isolated)' },
+  { label: 'Central Admin — Chemistry', username: 'ca_chemistry', password: 'central123', role: 'central_admin', description: 'Upload Chemistry questions (encrypted, isolated)' },
+  { label: 'Central Admin — Maths', username: 'ca_maths', password: 'central123', role: 'central_admin', description: 'Upload Mathematics questions (encrypted, isolated)' },
+  { label: 'Central Admin — English', username: 'ca_english', password: 'central123', role: 'central_admin', description: 'Upload English questions (encrypted, isolated)' },
+  { label: 'Central Admin — Reasoning', username: 'ca_reasoning', password: 'central123', role: 'central_admin', description: 'Upload Reasoning questions (encrypted, isolated)' },
+  { label: 'Invigilator', username: 'invigilator1', password: 'invig123', role: 'invigilator', description: 'OTP-verified exam launch & live cheat monitoring' },
+  { label: 'Student 1 (Aarav)', username: 'student1', password: 'student123', role: 'candidate', description: 'Candidate — takes allocated paper in secure mode' },
+  { label: 'Student 2 (Priya)', username: 'student2', password: 'student123', role: 'candidate', description: 'Candidate — different paper set allocation' }
 ];
 
 export function AuthProvider({ children }) {

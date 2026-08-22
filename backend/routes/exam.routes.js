@@ -5,10 +5,16 @@ const { authorize } = require('../middleware/authorize');
 const { validate } = require('../middleware/validate');
 const examService = require('../services/examService');
 const submissionService = require('../services/submissionService');
+const violationService = require('../services/violationService');
+const otpService = require('../services/otpService');
+const allocationService = require('../services/allocationService');
 
 const router = express.Router();
 
-// Schemas
+// ═══════════════════════════════════════════
+// EXAM CRUD
+// ═══════════════════════════════════════════
+
 const createExamSchema = Joi.object({
   title: Joi.string().min(3).max(200).required(),
   description: Joi.string().max(2000).allow('', null),
@@ -20,17 +26,8 @@ const createExamSchema = Joi.object({
   instructions: Joi.string().max(5000).allow('', null)
 });
 
-const submitExamSchema = Joi.object({
-  candidate_id: Joi.string().uuid().required(),
-  answers: Joi.array().items(Joi.object({
-    question_id: Joi.string().uuid().required(),
-    answer: Joi.string().allow('', null).required(),
-    time_taken_seconds: Joi.number().integer().min(0).allow(null)
-  })).min(1).required()
-});
-
-// POST /api/exams — Create exam
-router.post('/', authenticate, authorize('admin', 'examiner'), validate(createExamSchema), (req, res) => {
+// POST /api/exams — Create exam (admin only)
+router.post('/', authenticate, authorize('admin'), validate(createExamSchema), (req, res) => {
   const exam = examService.createExam(req.body, req.user.id);
   res.status(201).json(exam);
 });
@@ -55,8 +52,8 @@ router.get('/:id', authenticate, (req, res) => {
   res.json(exam);
 });
 
-// POST /api/exams/:id/publish — Publish exam
-router.post('/:id/publish', authenticate, authorize('admin', 'examiner'), (req, res, next) => {
+// POST /api/exams/:id/publish — Publish exam (admin only)
+router.post('/:id/publish', authenticate, authorize('admin'), (req, res, next) => {
   try {
     const exam = examService.publishExam(req.params.id, req.user.id);
     if (!exam) {
@@ -66,8 +63,8 @@ router.post('/:id/publish', authenticate, authorize('admin', 'examiner'), (req, 
   } catch (err) { next(err); }
 });
 
-// POST /api/exams/:id/start — Start exam
-router.post('/:id/start', authenticate, authorize('admin', 'examiner'), (req, res, next) => {
+// POST /api/exams/:id/start — Start exam (admin or verified invigilator)
+router.post('/:id/start', authenticate, authorize('admin', 'invigilator'), (req, res, next) => {
   try {
     const exam = examService.startExam(req.params.id, req.user.id);
     if (!exam) {
@@ -77,8 +74,8 @@ router.post('/:id/start', authenticate, authorize('admin', 'examiner'), (req, re
   } catch (err) { next(err); }
 });
 
-// POST /api/exams/:id/complete — Complete exam
-router.post('/:id/complete', authenticate, authorize('admin', 'examiner'), (req, res, next) => {
+// POST /api/exams/:id/complete — Complete exam (admin only)
+router.post('/:id/complete', authenticate, authorize('admin'), (req, res, next) => {
   try {
     const exam = examService.completeExam(req.params.id, req.user.id);
     if (!exam) {
@@ -86,6 +83,19 @@ router.post('/:id/complete', authenticate, authorize('admin', 'examiner'), (req,
     }
     res.json(exam);
   } catch (err) { next(err); }
+});
+
+// ═══════════════════════════════════════════
+// EXAM SUBMISSION
+// ═══════════════════════════════════════════
+
+const submitExamSchema = Joi.object({
+  candidate_id: Joi.string().required(),
+  answers: Joi.array().items(Joi.object({
+    question_id: Joi.string().required(),
+    answer: Joi.string().allow('', null).required(),
+    time_taken_seconds: Joi.number().integer().min(0).allow(null)
+  })).min(1).required()
 });
 
 // POST /api/exams/:id/submit — Submit exam answers
@@ -97,15 +107,83 @@ router.post('/:id/submit', authenticate, validate(submitExamSchema), (req, res, 
   } catch (err) { next(err); }
 });
 
-// Import violation service
-const violationService = require('../services/violationService');
+// ═══════════════════════════════════════════
+// PAPER SET GENERATION & ALLOCATION
+// ═══════════════════════════════════════════
 
-// Validation schemas for violations
+// POST /api/exams/:id/generate-sets — Generate 4 paper sets (admin only)
+router.post('/:id/generate-sets', authenticate, authorize('admin'), (req, res, next) => {
+  try {
+    const paperService = require('../services/paperService');
+    const sets = paperService.generatePaperSets(req.params.id, req.user.id, 4);
+    res.json({ sets, message: `Generated ${sets.length} paper sets` });
+  } catch (err) { next(err); }
+});
+
+// POST /api/exams/:id/allocate — Allocate papers to students (admin only)
+router.post('/:id/allocate', authenticate, authorize('admin'), (req, res, next) => {
+  try {
+    const result = allocationService.allocatePapersToStudents(req.params.id, req.user.id);
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
+// GET /api/exams/:id/my-paper — Get student's allocated paper
+router.get('/:id/my-paper', authenticate, (req, res, next) => {
+  try {
+    const result = allocationService.getStudentPaper(req.params.id, req.user.id);
+    if (!result) {
+      return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'No paper allocated for this exam' } });
+    }
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
+// GET /api/exams/:id/allocations — List all allocations (admin only)
+router.get('/:id/allocations', authenticate, authorize('admin'), (req, res, next) => {
+  try {
+    const allocations = allocationService.listAllocations(req.params.id);
+    res.json({ allocations, total: allocations.length });
+  } catch (err) { next(err); }
+});
+
+// ═══════════════════════════════════════════
+// OTP VERIFICATION (INVIGILATOR LAUNCH)
+// ═══════════════════════════════════════════
+
+const generateOTPSchema = Joi.object({
+  invigilator_id: Joi.string().required()
+});
+
+const verifyOTPSchema = Joi.object({
+  otp_code: Joi.string().length(6).required()
+});
+
+// POST /api/exams/:id/generate-otp — Admin generates OTP for invigilator
+router.post('/:id/generate-otp', authenticate, authorize('admin'), validate(generateOTPSchema), (req, res, next) => {
+  try {
+    const result = otpService.generateOTP(req.params.id, req.body.invigilator_id);
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
+// POST /api/exams/:id/verify-otp — Invigilator verifies OTP
+router.post('/:id/verify-otp', authenticate, authorize('invigilator'), validate(verifyOTPSchema), (req, res, next) => {
+  try {
+    const result = otpService.verifyOTP(req.params.id, req.user.id, req.body.otp_code);
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
+// ═══════════════════════════════════════════
+// SECURE EXAM MODE — VIOLATIONS & CANDIDATES
+// ═══════════════════════════════════════════
+
 const recordViolationSchema = Joi.object({
-  candidate_id: Joi.string().uuid().required(),
+  candidate_id: Joi.string().required(),
   violation_type: Joi.string().valid('TAB_SWITCH', 'FULLSCREEN_EXIT', 'WINDOW_HIDDEN', 'FOCUS_LOST').required(),
-  question_id: Joi.string().uuid().allow(null, ''),
-  violation_count: Joi.number().integer().min(1).max(3).required(),
+  question_id: Joi.string().allow(null, ''),
+  violation_count: Joi.number().integer().min(1).required(),
   metadata: Joi.object().allow(null)
 });
 
@@ -135,7 +213,6 @@ router.post('/:id/violations', authenticate, validate(recordViolationSchema), (r
 router.get('/:id/violations', authenticate, (req, res, next) => {
   try {
     const { candidate_id } = req.query;
-    // Admins and examiners can see all, candidates can only see their own
     if (req.user.role === 'candidate') {
       const candidate = violationService.getCandidateAttempt(req.params.id, req.user.id);
       if (!candidate || candidate.id !== candidate_id) {
@@ -147,8 +224,8 @@ router.get('/:id/violations', authenticate, (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/exams/:id/candidates — List all registered candidates with violation counts
-router.get('/:id/candidates', authenticate, authorize('admin', 'examiner'), (req, res, next) => {
+// GET /api/exams/:id/candidates — List all candidates with violations (admin/invigilator)
+router.get('/:id/candidates', authenticate, authorize('admin', 'invigilator'), (req, res, next) => {
   try {
     const candidates = violationService.getCandidatesWithViolations(req.params.id);
     res.json({ candidates, total: candidates.length });

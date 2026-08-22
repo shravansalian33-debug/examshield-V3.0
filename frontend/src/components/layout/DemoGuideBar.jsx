@@ -5,50 +5,57 @@ import { useAuth, DEMO_USERS } from '../../context/AuthContext';
 export const DEMO_STEPS = [
   {
     step: 1,
-    title: '1. Security Dashboard',
-    desc: 'Live telemetry & overview',
-    targetView: 'dashboard',
-    role: 'admin'
+    title: '1. Subject Upload',
+    desc: 'Central Admin isolated encrypted upload',
+    targetView: 'exams',
+    role: 'central_admin'
   },
   {
     step: 2,
-    title: '2. Exam Vault',
-    desc: 'Online & Offline modes',
+    title: '2. Paper Shuffling',
+    desc: 'Assemble 4 paper sets (SET A-D)',
     targetView: 'exams',
     role: 'admin'
   },
   {
     step: 3,
-    title: '3. Paper Fingerprint',
-    desc: 'Cryptographic SHA-256 seal & trace',
-    targetView: 'papers',
+    title: '3. Student Allocation',
+    desc: 'Round-robin set distribution',
+    targetView: 'exams',
     role: 'admin'
   },
   {
     step: 4,
-    title: '4. Candidate CBT Exam',
-    desc: 'Online secure execution',
+    title: '4. Invigilator OTP',
+    desc: 'Generate launch gateway OTP',
+    targetView: 'exams',
+    role: 'admin'
+  },
+  {
+    step: 5,
+    title: '5. Launch Gateway',
+    desc: 'Invigilator verifies OTP & monitors',
+    targetView: 'invigilator',
+    role: 'invigilator'
+  },
+  {
+    step: 6,
+    title: '6. CBT Execution',
+    desc: 'Strict 1-strike fullscreen cbt',
     targetView: 'execution',
     role: 'candidate'
   },
   {
-    step: 5,
-    title: '5. Offline Sheet Scan',
-    desc: 'Physical barcode verification',
-    targetView: 'execution',
-    role: 'center_admin'
-  },
-  {
-    step: 6,
-    title: '6. Anomaly Center',
-    desc: 'Deterministic detection & evidence',
-    targetView: 'anomalies',
-    role: 'admin'
-  },
-  {
     step: 7,
-    title: '7. Immutable Audit Trail',
-    desc: 'Hash-chain ledger integrity',
+    title: '7. Live Telemetry',
+    desc: 'Real-time violation tracking',
+    targetView: 'invigilator',
+    role: 'invigilator'
+  },
+  {
+    step: 8,
+    title: '8. Audit Ledger',
+    desc: 'Cryptographic SHA-256 ledger trace',
     targetView: 'audit',
     role: 'admin'
   }
