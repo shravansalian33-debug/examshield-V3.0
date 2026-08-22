@@ -279,7 +279,7 @@ export function ExecutionView({ selectedExamId }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', padding: '1.5rem' }}>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyBetween: 'space-between', flexWrap: 'wrap', gap: '1rem', justifyContent: 'space-between' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <Terminal size={24} style={{ color: 'var(--accent-cyan)' }} />
@@ -632,7 +632,7 @@ export function ExecutionView({ selectedExamId }) {
                     {/* Options Selection */}
                     {currentQ.options && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                        {JSON.parse(currentQ.options).map((opt, idx) => {
+                        {(Array.isArray(currentQ.options) ? currentQ.options : (typeof currentQ.options === 'string' ? JSON.parse(currentQ.options) : [])).map((opt, idx) => {
                           const letter = String.fromCharCode(65 + idx);
                           const isSelected = answers[currentQ.id]?.answer === letter;
 
