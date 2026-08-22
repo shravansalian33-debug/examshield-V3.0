@@ -1,5 +1,31 @@
+# Dependencies
 node_modules/
+
+# Environment secrets (all levels)
 .env
+.env.local
+.env.*.local
+
+# Database
 data/
 *.db
+*.db-shm
+*.db-wal
+
+# Build output
+frontend/dist/
+
+# Logs
 *.log
+npm-debug.log*
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
