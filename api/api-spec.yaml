@@ -1,0 +1,997 @@
+openapi: 3.0.3
+info:
+  title: ExamShield API
+  description: |
+    Modular Examination Security Infrastructure API.
+    Supports ONLINE, OFFLINE, and HYBRID exam modes with
+    secure paper lifecycle, tamper-evident audit trail, and
+    deterministic anomaly detection.
+  version: 1.0.0
+  contact:
+    name: ExamShield Backend Team
+
+servers:
+  - url: http://localhost:3000
+    description: Development server
+
+tags:
+  - name: Auth
+    description: Authentication & authorization
+  - name: Exams
+    description: Exam lifecycle management
+  - name: Questions
+    description: Question & paper management
+  - name: Papers
+    description: Paper instance traceability
+  - name: Answer Sheets
+    description: Offline answer sheet management
+  - name: Audit
+    description: Tamper-evident audit trail
+  - name: Anomalies
+    description: Post-exam anomaly detection
+  - name: Dashboard
+    description: Admin dashboard data
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: Invalid request data
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field:
+                    type: string
+                  message:
+                    type: string
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [admin, examiner, candidate, center_admin]
+        full_name:
+          type: string
+
+    Exam:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        mode:
+          type: string
+          enum: [ONLINE, OFFLINE, HYBRID]
+        status:
+          type: string
+          enum: [DRAFT, PUBLISHED, ACTIVE, COMPLETED, CANCELLED]
+        created_by:
+          type: string
+          format: uuid
+        scheduled_at:
+          type: string
+          format: date-time
+        duration_minutes:
+          type: integer
+        total_marks:
+          type: integer
+        passing_marks:
+          type: integer
+        instructions:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Question:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        exam_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [MCQ, DESCRIPTIVE, NUMERICAL, TRUE_FALSE]
+        content:
+          type: string
+        options:
+          type: array
+          items:
+            type: string
+          nullable: true
+        correct_answer:
+          type: string
+          description: Only visible to admin/examiner roles
+        marks:
+          type: integer
+        negative_marks:
+          type: number
+        order_index:
+          type: integer
+
+    PaperInstance:
+      type: object
+      properties:
+        id:
+          type: string
+          example: PAP-mt4a6x6y-9dd160c4dcb7
+        exam_id:
+          type: string
+          format: uuid
+        fingerprint:
+          type: string
+          description: SHA-256 hash of paper content
+        question_order:
+          type: array
+          items:
+            type: string
+        generated_by:
+          type: string
+          format: uuid
+        generated_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [GENERATED, ISSUED, USED, VOIDED]
+        metadata:
+          type: object
+
+    AuditEvent:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        exam_id:
+          type: string
+        paper_id:
+          type: string
+        actor_id:
+          type: string
+        event_type:
+          type: string
+          enum: [EXAM_CREATED, EXAM_PUBLISHED, EXAM_STARTED, EXAM_COMPLETED, QUESTIONS_ADDED, PAPER_GENERATED, PAPER_ISSUED, EXAM_SUBMITTED, ANSWERSHEET_REGISTERED, ANSWERSHEET_SCANNED, ANOMALY_ANALYSIS_RUN]
+        timestamp:
+          type: string
+          format: date-time
+        metadata:
+          type: object
+        previous_event_hash:
+          type: string
+        event_hash:
+          type: string
+
+    Anomaly:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        exam_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [ANSWER_SIMILARITY, IDENTICAL_SEQUENCE, TIMING_ANOMALY, RAPID_FIRE_ANSWERS, CENTER_SCORE_CLUSTER, LOW_VARIANCE_CENTER, BURST_SUBMISSION]
+        severity:
+          type: string
+          enum: [LOW, MEDIUM, HIGH, CRITICAL]
+        risk_score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        signals:
+          type: array
+          items:
+            type: string
+        explanation:
+          type: string
+        affected_candidates:
+          type: array
+          items:
+            type: string
+
+    AnswerSheet:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        candidate_id:
+          type: string
+        exam_id:
+          type: string
+        paper_instance_id:
+          type: string
+        status:
+          type: string
+          enum: [REGISTERED, ISSUED, SUBMITTED, SCANNED, VERIFIED]
+        barcode:
+          type: string
+        registered_at:
+          type: string
+          format: date-time
+        scanned_at:
+          type: string
+          format: date-time
+        scan_url:
+          type: string
+
+paths:
+  /api/health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  service:
+                    type: string
+                  version:
+                    type: string
+                  timestamp:
+                    type: string
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login and get JWT token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  example: admin
+                password:
+                  type: string
+                  example: admin123
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  user:
+                    $ref: '#/components/schemas/User'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout (client discards token)
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Logged out
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current user profile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+
+  /api/exams:
+    post:
+      tags: [Exams]
+      summary: Create a new exam
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                  minLength: 3
+                  maxLength: 200
+                description:
+                  type: string
+                mode:
+                  type: string
+                  enum: [ONLINE, OFFLINE, HYBRID]
+                  default: ONLINE
+                duration_minutes:
+                  type: integer
+                  default: 180
+                scheduled_at:
+                  type: string
+                  format: date-time
+                total_marks:
+                  type: integer
+                passing_marks:
+                  type: integer
+                instructions:
+                  type: string
+      responses:
+        '201':
+          description: Exam created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Exam'
+        '400':
+          description: Validation error
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden (requires admin or examiner role)
+    get:
+      tags: [Exams]
+      summary: List all exams
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [DRAFT, PUBLISHED, ACTIVE, COMPLETED, CANCELLED]
+        - name: mode
+          in: query
+          schema:
+            type: string
+            enum: [ONLINE, OFFLINE, HYBRID]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: List of exams
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exams:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Exam'
+                  total:
+                    type: integer
+
+  /api/exams/{id}:
+    get:
+      tags: [Exams]
+      summary: Get exam details
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Exam details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Exam'
+        '404':
+          description: Exam not found
+
+  /api/exams/{id}/publish:
+    post:
+      tags: [Exams]
+      summary: Publish exam (DRAFT → PUBLISHED)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Exam published
+        '400':
+          description: Invalid state transition
+        '404':
+          description: Exam not found
+
+  /api/exams/{id}/start:
+    post:
+      tags: [Exams]
+      summary: Start exam (PUBLISHED → ACTIVE)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Exam started
+        '400':
+          description: Invalid state transition
+
+  /api/exams/{id}/complete:
+    post:
+      tags: [Exams]
+      summary: Complete exam
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Exam completed
+
+  /api/exams/{id}/submit:
+    post:
+      tags: [Exams]
+      summary: Submit exam answers (bulk)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [candidate_id, answers]
+              properties:
+                candidate_id:
+                  type: string
+                  format: uuid
+                answers:
+                  type: array
+                  items:
+                    type: object
+                    required: [question_id, answer]
+                    properties:
+                      question_id:
+                        type: string
+                        format: uuid
+                      answer:
+                        type: string
+                      time_taken_seconds:
+                        type: integer
+      responses:
+        '200':
+          description: Submission recorded
+
+  /api/exams/{id}/questions:
+    post:
+      tags: [Questions]
+      summary: Add questions to exam (batch)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [questions]
+              properties:
+                questions:
+                  type: array
+                  items:
+                    type: object
+                    required: [content]
+                    properties:
+                      type:
+                        type: string
+                        enum: [MCQ, DESCRIPTIVE, NUMERICAL, TRUE_FALSE]
+                      content:
+                        type: string
+                      options:
+                        type: array
+                        items:
+                          type: string
+                      correct_answer:
+                        type: string
+                      marks:
+                        type: integer
+                      negative_marks:
+                        type: number
+      responses:
+        '201':
+          description: Questions added
+    get:
+      tags: [Questions]
+      summary: Get exam questions
+      description: |
+        Returns questions for an exam. Admin/examiner roles can see correct_answer.
+        Candidates cannot see correct answers.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of questions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  questions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Question'
+                  count:
+                    type: integer
+
+  /api/exams/{id}/generate-secure-paper:
+    post:
+      tags: [Questions]
+      summary: Generate a secure paper instance with fingerprint
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                shuffle:
+                  type: boolean
+                  default: false
+                set_code:
+                  type: string
+                  example: A
+                center_id:
+                  type: string
+      responses:
+        '201':
+          description: Paper generated with unique fingerprint
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperInstance'
+
+  /api/papers/{id}:
+    get:
+      tags: [Papers]
+      summary: Get paper instance details
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paper details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperInstance'
+        '404':
+          description: Paper not found
+
+  /api/papers/{id}/issue:
+    post:
+      tags: [Papers]
+      summary: Issue paper to candidate or center
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                candidate_id:
+                  type: string
+                center_id:
+                  type: string
+                issued_to:
+                  type: string
+      responses:
+        '200':
+          description: Paper issued
+
+  /api/papers/{id}/trace:
+    get:
+      tags: [Papers]
+      summary: Get full traceability timeline for a paper
+      description: |
+        Returns the paper details and all audit events related to it,
+        answering "who generated it, when, who it was issued to, and what happened".
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paper trace with timeline
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  paper:
+                    $ref: '#/components/schemas/PaperInstance'
+                  timeline:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvent'
+
+  /api/answersheets/register:
+    post:
+      tags: [Answer Sheets]
+      summary: Register a physical answer sheet (offline/hybrid)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [exam_id]
+              properties:
+                candidate_id:
+                  type: string
+                exam_id:
+                  type: string
+                  format: uuid
+                paper_instance_id:
+                  type: string
+                metadata:
+                  type: object
+      responses:
+        '201':
+          description: Answer sheet registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  barcode:
+                    type: string
+                  status:
+                    type: string
+
+  /api/answersheets/{id}/scan:
+    post:
+      tags: [Answer Sheets]
+      summary: Record scan/upload of an answer sheet
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                scan_url:
+                  type: string
+                  format: uri
+                verified_by:
+                  type: string
+      responses:
+        '200':
+          description: Scan recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnswerSheet'
+
+  /api/exams/{id}/audit-log:
+    get:
+      tags: [Audit]
+      summary: Get audit trail for an exam with chain integrity check
+      description: |
+        Returns all audit events for an exam in chronological order,
+        along with a chain integrity verification result.
+        Events are hash-chained — each event's hash includes the previous event's hash.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Audit log with chain integrity
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exam_id:
+                    type: string
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvent'
+                  count:
+                    type: integer
+                  chain_integrity:
+                    type: object
+                    properties:
+                      valid:
+                        type: boolean
+                      brokenAt:
+                        type: integer
+                        nullable: true
+                      totalEvents:
+                        type: integer
+
+  /api/exams/{id}/anomalies:
+    get:
+      tags: [Anomalies]
+      summary: Get detected anomalies for an exam
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of anomalies
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exam_id:
+                    type: string
+                  anomalies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Anomaly'
+                  total:
+                    type: integer
+
+  /api/exams/{id}/analyze:
+    post:
+      tags: [Anomalies]
+      summary: Run anomaly analysis on exam submissions
+      description: |
+        Runs deterministic anomaly detection algorithms:
+        - Answer similarity between candidate pairs
+        - Identical answer sequence detection
+        - Timing anomaly detection (impossibly fast)
+        - Center-level score clustering
+        - Submission pattern anomalies
+        
+        All results include explainable signals and risk scores.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Analysis results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exam_id:
+                    type: string
+                  analyzed_at:
+                    type: string
+                    format: date-time
+                  total_anomalies:
+                    type: integer
+                  summary:
+                    type: object
+                    properties:
+                      critical:
+                        type: integer
+                      high:
+                        type: integer
+                      medium:
+                        type: integer
+                      low:
+                        type: integer
+                  anomalies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Anomaly'
+
+  /api/dashboard/summary:
+    get:
+      tags: [Dashboard]
+      summary: Get admin dashboard summary
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Dashboard statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exams:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      active:
+                        type: integer
+                      completed:
+                        type: integer
+                      byMode:
+                        type: object
+                      byStatus:
+                        type: object
+                  candidates:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                  papers:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                  submissions:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                  anomalies:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      bySeverity:
+                        type: object
+                  auditTrail:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      recent:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/AuditEvent'
