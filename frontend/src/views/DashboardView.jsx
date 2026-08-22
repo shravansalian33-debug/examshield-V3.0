@@ -67,7 +67,7 @@ export function DashboardView({ setCurrentView, setSelectedExamId }) {
             Security Command Dashboard
           </h1>
           <p style={{ fontSize: '0.85rem', marginTop: '0.2rem' }}>
-            Live cryptographic telemetry across Online, Offline, and Hybrid examination vaults.
+            Live cryptographic telemetry across Online and Offline examination vaults.
           </p>
         </div>
 
@@ -179,29 +179,6 @@ export function DashboardView({ setCurrentView, setSelectedExamId }) {
               </div>
               <span className="font-mono" style={{ fontSize: '1.1rem', fontWeight: 800 }}>
                 {exams.byMode?.offline || 0}
-              </span>
-            </div>
-
-            <div
-              style={{
-                background: 'var(--bg-secondary)',
-                border: '1px solid var(--border-subtle)',
-                borderRadius: '8px',
-                padding: '0.85rem',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                <span className="badge badge-blue">HYBRID</span>
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>Dual-Track Combo</div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Digital MCQ section + Physical descriptive sheet</div>
-                </div>
-              </div>
-              <span className="font-mono" style={{ fontSize: '1.1rem', fontWeight: 800 }}>
-                {exams.byMode?.hybrid || 0}
               </span>
             </div>
           </div>

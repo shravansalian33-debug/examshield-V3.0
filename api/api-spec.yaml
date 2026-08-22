@@ -3,7 +3,7 @@ info:
   title: ExamShield API
   description: |
     Modular Examination Security Infrastructure API.
-    Supports ONLINE, OFFLINE, and HYBRID exam modes with
+    Supports ONLINE and OFFLINE exam modes with
     secure paper lifecycle, tamper-evident audit trail, and
     deterministic anomaly detection.
   version: 1.0.0
@@ -91,7 +91,7 @@ components:
           type: string
         mode:
           type: string
-          enum: [ONLINE, OFFLINE, HYBRID]
+          enum: [ONLINE, OFFLINE]
         status:
           type: string
           enum: [DRAFT, PUBLISHED, ACTIVE, COMPLETED, CANCELLED]
@@ -362,7 +362,7 @@ paths:
                   type: string
                 mode:
                   type: string
-                  enum: [ONLINE, OFFLINE, HYBRID]
+                  enum: [ONLINE, OFFLINE]
                   default: ONLINE
                 duration_minutes:
                   type: integer
@@ -404,7 +404,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [ONLINE, OFFLINE, HYBRID]
+            enum: [ONLINE, OFFLINE]
         - name: limit
           in: query
           schema:
@@ -737,7 +737,7 @@ paths:
   /api/answersheets/register:
     post:
       tags: [Answer Sheets]
-      summary: Register a physical answer sheet (offline/hybrid)
+      summary: Register a physical answer sheet (offline)
       security:
         - BearerAuth: []
       requestBody:

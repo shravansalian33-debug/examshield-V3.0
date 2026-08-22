@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS exams (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   description TEXT,
-  mode TEXT NOT NULL CHECK(mode IN ('ONLINE', 'OFFLINE', 'HYBRID')) DEFAULT 'ONLINE',
+  mode TEXT NOT NULL CHECK(mode IN ('ONLINE', 'OFFLINE')) DEFAULT 'ONLINE',
   status TEXT NOT NULL CHECK(status IN ('DRAFT', 'PUBLISHED', 'ACTIVE', 'COMPLETED', 'CANCELLED')) DEFAULT 'DRAFT',
   created_by TEXT NOT NULL,
   scheduled_at TEXT,
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS answer_submissions (
   FOREIGN KEY (question_id) REFERENCES questions(id)
 );
 
--- Answer Sheets: offline/hybrid physical sheets
+-- Answer Sheets: offline physical sheets
 CREATE TABLE IF NOT EXISTS answer_sheets (
   id TEXT PRIMARY KEY,
   candidate_id TEXT,
@@ -150,3 +150,20 @@ CREATE INDEX IF NOT EXISTS idx_answer_sheets_exam ON answer_sheets(exam_id);
 CREATE INDEX IF NOT EXISTS idx_audit_events_exam ON audit_events(exam_id);
 CREATE INDEX IF NOT EXISTS idx_audit_events_paper ON audit_events(paper_id);
 CREATE INDEX IF NOT EXISTS idx_anomalies_exam ON anomalies(exam_id);
+
+-- Exam Violations: secure exam mode infractions
+CREATE TABLE IF NOT EXISTS exam_violations (
+  id TEXT PRIMARY KEY,
+  exam_id TEXT NOT NULL,
+  candidate_id TEXT NOT NULL,
+  violation_type TEXT NOT NULL CHECK(violation_type IN ('TAB_SWITCH', 'FULLSCREEN_EXIT', 'WINDOW_HIDDEN', 'FOCUS_LOST')),
+  timestamp TEXT NOT NULL DEFAULT (datetime('now')),
+  question_id TEXT,
+  violation_count INTEGER NOT NULL,
+  metadata TEXT, -- JSON payload with browser state details
+  FOREIGN KEY (exam_id) REFERENCES exams(id),
+  FOREIGN KEY (candidate_id) REFERENCES candidates(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_exam_violations_candidate ON exam_violations(candidate_id);
+CREATE INDEX IF NOT EXISTS idx_exam_violations_exam ON exam_violations(exam_id);

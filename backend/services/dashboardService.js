@@ -24,8 +24,7 @@ function getDashboardSummary() {
 
   const examsByMode = {
     online: db.prepare("SELECT COUNT(*) as count FROM exams WHERE mode = 'ONLINE'").get().count,
-    offline: db.prepare("SELECT COUNT(*) as count FROM exams WHERE mode = 'OFFLINE'").get().count,
-    hybrid: db.prepare("SELECT COUNT(*) as count FROM exams WHERE mode = 'HYBRID'").get().count
+    offline: db.prepare("SELECT COUNT(*) as count FROM exams WHERE mode = 'OFFLINE'").get().count
   };
 
   const examsByStatus = {

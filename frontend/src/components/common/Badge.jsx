@@ -39,8 +39,6 @@ export function ModeBadge({ mode }) {
       return <Badge variant="cyan">ONLINE CBT</Badge>;
     case 'OFFLINE':
       return <Badge variant="purple">OFFLINE PHYSICAL</Badge>;
-    case 'HYBRID':
-      return <Badge variant="blue">HYBRID COMBO</Badge>;
     default:
       return <Badge variant="muted">{mode}</Badge>;
   }

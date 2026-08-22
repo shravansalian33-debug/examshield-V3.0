@@ -141,7 +141,7 @@ export function ExamsView({ onSelectExam, setCurrentView }) {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
           <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>MODE:</span>
-          {['ALL', 'ONLINE', 'OFFLINE', 'HYBRID'].map((m) => (
+          {['ALL', 'ONLINE', 'OFFLINE'].map((m) => (
             <button
               key={m}
               onClick={() => setSelectedMode(m)}
@@ -306,11 +306,10 @@ export function ExamsView({ onSelectExam, setCurrentView }) {
 
           <div className="form-group">
             <label className="form-label">Examination Mode *</label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
+             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.5rem' }}>
               {[
                 { id: 'ONLINE', label: 'ONLINE CBT', desc: 'Real-time candidate digital capture' },
-                { id: 'OFFLINE', label: 'OFFLINE', desc: 'Physical sheet barcode scan' },
-                { id: 'HYBRID', label: 'HYBRID', desc: 'Digital MCQ + Physical descriptive' }
+                { id: 'OFFLINE', label: 'OFFLINE', desc: 'Physical sheet barcode scan' }
               ].map((mode) => (
                 <div
                   key={mode.id}

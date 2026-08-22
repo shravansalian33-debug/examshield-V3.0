@@ -73,7 +73,7 @@ function getSubmissions(candidateId, examId) {
 }
 
 /**
- * Register a physical answer sheet (offline/hybrid exams).
+ * Register a physical answer sheet (offline exams).
  */
 function registerAnswerSheet({ candidate_id, exam_id, paper_instance_id, metadata }, userId) {
   const db = getDb();

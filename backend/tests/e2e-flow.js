@@ -72,7 +72,7 @@ async function run() {
   {
     const { status, data } = await request('GET', '/api/exams', null, token);
     assert(status === 200, `Listed ${data.exams?.length} exams`);
-    examId = data.exams?.[0]?.id; // Most recent exam (HYBRID/DRAFT likely, but let's find the COMPLETED one)
+    examId = data.exams?.[0]?.id; // Most recent exam (ONLINE/DRAFT likely, but let's find the COMPLETED one)
 
     // Find the completed online exam
     const completedExam = data.exams?.find(e => e.status === 'COMPLETED');

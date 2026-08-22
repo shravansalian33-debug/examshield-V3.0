@@ -13,7 +13,7 @@ export const DEMO_STEPS = [
   {
     step: 2,
     title: '2. Exam Vault',
-    desc: 'Online, Offline, Hybrid modes',
+    desc: 'Online & Offline modes',
     targetView: 'exams',
     role: 'admin'
   },

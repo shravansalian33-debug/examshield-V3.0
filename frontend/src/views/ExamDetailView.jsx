@@ -14,7 +14,11 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
-  Sparkles
+  Sparkles,
+  UserCheck,
+  Users,
+  Lock,
+  Shield
 } from 'lucide-react';
 import { examsApi } from '../api/exams';
 import { questionsApi } from '../api/questions';
@@ -27,6 +31,7 @@ import { useAuth } from '../context/AuthContext';
 export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPaperId }) {
   const [exam, setExam] = useState(null);
   const [questions, setQuestions] = useState([]);
+  const [candidates, setCandidates] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -34,6 +39,12 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
   const [showAddQuestionsModal, setShowAddQuestionsModal] = useState(false);
   const [showGeneratePaperModal, setShowGeneratePaperModal] = useState(false);
   const [showAnswers, setShowAnswers] = useState(false);
+  
+  // Security monitoring
+  const [selectedCandidate, setSelectedCandidate] = useState(null);
+  const [candidateViolations, setCandidateViolations] = useState([]);
+  const [loadingViolations, setLoadingViolations] = useState(false);
+  const [showViolationsModal, setShowViolationsModal] = useState(false);
 
   // Question form
   const [newQuestion, setNewQuestion] = useState({
@@ -68,6 +79,15 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
       ]);
       setExam(examData);
       setQuestions(qData.questions || []);
+
+      if (isAdminOrExaminer) {
+        try {
+          const candRes = await examsApi.getCandidates(examId);
+          setCandidates(candRes.candidates || []);
+        } catch (cErr) {
+          console.warn('Failed to retrieve candidates list:', cErr.message);
+        }
+      }
     } catch (err) {
       showToast('danger', 'Failed to load exam details', err.message);
     } finally {
@@ -78,6 +98,20 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
   useEffect(() => {
     if (examId) fetchExamDetails();
   }, [examId]);
+
+  const handleOpenViolations = async (cand) => {
+    setSelectedCandidate(cand);
+    setLoadingViolations(true);
+    setShowViolationsModal(true);
+    try {
+      const res = await examsApi.getViolations(examId, cand.id);
+      setCandidateViolations(res.violations || []);
+    } catch (err) {
+      showToast('danger', 'Failed to retrieve violation logs', err.message);
+    } finally {
+      setLoadingViolations(false);
+    }
+  };
 
   // Lifecycle Transitions
   const handlePublish = async () => {
@@ -307,6 +341,77 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
           )}
         </div>
       </Card>
+
+      {/* Candidate Security & Monitoring Deck */}
+      {isAdminOrExaminer && (
+        <Card title="Candidate Security & Status Monitor" icon={Shield}>
+          {candidates.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+              No candidates registered or present in this exam vault.
+            </div>
+          ) : (
+            <div className="table-container">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Roll Number</th>
+                    <th>Candidate Name</th>
+                    <th>Center ID</th>
+                    <th>Security Status</th>
+                    <th>Violations Count</th>
+                    <th>Infraction Logs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {candidates.map((cand) => {
+                    const count = cand.violation_count || 0;
+                    const isExpelled = cand.status === 'EXPELLED';
+                    
+                    let statusLabel = '🟢 SECURE';
+                    let badgeClass = 'badge-success';
+                    
+                    if (isExpelled) {
+                      statusLabel = '🔴 TERMINATED';
+                      badgeClass = 'badge-critical';
+                    } else if (count >= 2) {
+                      statusLabel = `🟡 WARNING (${count}/3)`;
+                      badgeClass = 'badge-danger';
+                    } else if (count === 1) {
+                      statusLabel = `🟡 WARNING (1/3)`;
+                      badgeClass = 'badge-warning';
+                    } else if (cand.status === 'REGISTERED') {
+                      statusLabel = '⚪ REGISTERED';
+                      badgeClass = 'badge-muted';
+                    }
+
+                    return (
+                      <tr key={cand.id}>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{cand.roll_number || 'N/A'}</td>
+                        <td>{cand.full_name || cand.username}</td>
+                        <td style={{ fontFamily: 'var(--font-mono)' }}>{cand.center_id || 'N/A'}</td>
+                        <td>
+                          <span className={`badge ${badgeClass}`}>{statusLabel}</span>
+                        </td>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{count} / {MAX_VIOLATIONS}</td>
+                        <td>
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleOpenViolations(cand)}
+                            disabled={count === 0 && !isExpelled}
+                            style={{ padding: '0.2rem 0.5rem', fontSize: '0.72rem' }}
+                          >
+                            View Audit Log
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
 
       {/* Question Repository */}
       <Card
@@ -556,6 +661,102 @@ export function ExamDetailView({ examId, onBack, setCurrentView, setSelectedPape
             </label>
           </div>
         </form>
+      </Modal>
+
+      {/* Security Violations Log Modal */}
+      <Modal
+        isOpen={showViolationsModal}
+        onClose={() => setShowViolationsModal(false)}
+        title={`Security Infraction Log Timeline`}
+        footer={
+          <button className="btn btn-secondary" onClick={() => setShowViolationsModal(false)}>
+            Close Monitor
+          </button>
+        }
+      >
+        {selectedCandidate && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div
+              style={{
+                background: 'rgba(239, 68, 68, 0.08)',
+                border: '1px solid rgba(239, 68, 68, 0.25)',
+                borderRadius: '8px',
+                padding: '0.85rem',
+                fontSize: '0.85rem'
+              }}
+            >
+              <div>
+                Candidate Name: <strong>{selectedCandidate.full_name || selectedCandidate.username}</strong>
+              </div>
+              <div style={{ marginTop: '0.2rem' }}>
+                Roll Number: <span className="font-mono" style={{ fontWeight: 700 }}>{selectedCandidate.roll_number}</span> | Center: <span className="font-mono">{selectedCandidate.center_id}</span>
+              </div>
+              <div style={{ marginTop: '0.2rem', color: selectedCandidate.status === 'EXPELLED' ? 'var(--status-danger)' : 'var(--status-warning)' }}>
+                Current Status: <strong>{selectedCandidate.status === 'EXPELLED' ? 'LOCKED_EXPELLED' : 'ACTIVE_WARNING'}</strong>
+              </div>
+            </div>
+
+            {loadingViolations ? (
+              <div style={{ display: 'flex', justifyContent: 'center', padding: '2rem' }}>
+                <RefreshCw size={24} className="spin" style={{ color: 'var(--accent-cyan)' }} />
+              </div>
+            ) : candidateViolations.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                No explicit infraction logs found. This candidate is currently operating securely.
+              </div>
+            ) : (
+              <div className="table-container" style={{ maxHeight: '300px', overflowY: 'auto' }}>
+                <table className="table" style={{ fontSize: '0.8rem' }}>
+                  <thead>
+                    <tr>
+                      <th>Timestamp</th>
+                      <th>Infraction Type</th>
+                      <th>Level</th>
+                      <th>Metadata / Device Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {candidateViolations.map((v, index) => {
+                      let typeLabel = v.violation_type;
+                      let typeClass = 'badge-warning';
+                      if (v.violation_type === 'TAB_SWITCH') {
+                        typeLabel = 'TAB_SWITCH';
+                        typeClass = 'badge-danger';
+                      } else if (v.violation_type === 'FULLSCREEN_EXIT') {
+                        typeLabel = 'FULLSCREEN_EXIT';
+                        typeClass = 'badge-critical';
+                      }
+
+                      let parsedMeta = {};
+                      try {
+                        parsedMeta = JSON.parse(v.metadata || '{}');
+                      } catch (e) {}
+
+                      return (
+                        <tr key={v.id || index}>
+                          <td style={{ fontFamily: 'var(--font-mono)' }}>
+                            {new Date(v.timestamp).toLocaleTimeString()}
+                          </td>
+                          <td>
+                            <span className={`badge ${typeClass}`}>{typeLabel}</span>
+                          </td>
+                          <td style={{ fontWeight: 700 }}>
+                            {v.violation_count} / {MAX_VIOLATIONS}
+                          </td>
+                          <td style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                            {parsedMeta.screenResolution ? `Res: ${parsedMeta.screenResolution}` : ''}
+                            {parsedMeta.trigger ? ` | Source: ${parsedMeta.trigger}` : ''}
+                            {parsedMeta.state ? ` | State: ${parsedMeta.state}` : ''}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );

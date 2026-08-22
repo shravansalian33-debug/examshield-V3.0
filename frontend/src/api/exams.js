@@ -46,5 +46,24 @@ export const examsApi = {
       method: 'POST',
       body: submissionData
     });
+  },
+
+  getCandidateAttempt: async (id) => {
+    return apiRequest(`/exams/${id}/candidate`);
+  },
+
+  recordViolation: async (id, payload) => {
+    return apiRequest(`/exams/${id}/violations`, {
+      method: 'POST',
+      body: payload
+    });
+  },
+
+  getViolations: async (id, candidateId) => {
+    return apiRequest(`/exams/${id}/violations?candidate_id=${candidateId}`);
+  },
+
+  getCandidates: async (id) => {
+    return apiRequest(`/exams/${id}/candidates`);
   }
 };

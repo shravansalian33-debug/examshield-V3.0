@@ -110,17 +110,7 @@ function seed() {
   }, admin.id);
   console.log(`  ✓ Created exam: ${exam2.title}`);
 
-  // Exam 3: Hybrid exam
-  const exam3 = examService.createExam({
-    title: 'Chartered Accountancy Final — Paper 1',
-    description: 'Hybrid examination with MCQ and descriptive sections',
-    mode: 'HYBRID',
-    duration_minutes: 240,
-    scheduled_at: '2026-08-27T09:00:00Z',
-    passing_marks: 60,
-    instructions: 'Section A: Online MCQ. Section B: Offline descriptive.'
-  }, admin.id);
-  console.log(`  ✓ Created exam: ${exam3.title}`);
+
 
   // === 3. ADD QUESTIONS (Exam 1 — Online) ===
   const physicsQuestions = [
@@ -289,7 +279,7 @@ function seed() {
   console.log('  🎯 SEED DATA SUMMARY');
   console.log('  ═══════════════════════════════════════════');
   console.log(`  Users:       ${1 + 1 + 1 + candidateUsers.length} (1 admin, 1 examiner, 1 center_admin, ${candidateUsers.length} candidates)`);
-  console.log(`  Exams:       3 (ONLINE, OFFLINE, HYBRID)`);
+  console.log(`  Exams:       2 (ONLINE, OFFLINE)`);
   console.log(`  Questions:   ${allQuestions.length + descriptiveQuestions.length}`);
   console.log(`  Papers:      3 (with unique fingerprints)`);
   console.log(`  Candidates:  ${candidates.length}`);
