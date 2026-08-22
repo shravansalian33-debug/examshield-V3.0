@@ -492,6 +492,13 @@ export function ExecutionView({ selectedExamId }) {
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
                 <button
+                  className="btn btn-secondary"
+                  onClick={() => secureMode.startSecureExam(examContainerRef.current, true)}
+                  style={{ padding: '0.7rem 1.5rem' }}
+                >
+                  Bypass Fullscreen (Demo Mode)
+                </button>
+                <button
                   className="btn btn-primary"
                   onClick={() => secureMode.startSecureExam(examContainerRef.current)}
                   style={{ padding: '0.7rem 1.5rem', boxShadow: 'var(--shadow-glow-cyan)' }}

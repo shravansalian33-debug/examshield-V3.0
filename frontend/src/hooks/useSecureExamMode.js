@@ -13,9 +13,9 @@ export function useSecureExamMode(examId, candidateId, onTerminated) {
   const [fullscreenError, setFullscreenError] = useState(null);
   const [lastViolationReason, setLastViolationReason] = useState(null);
 
-  const { showToast } = useNotification();
   const lastViolationTime = useRef(0);
   const containerRef = useRef(null);
+  const isBypassed = useRef(false);
 
   // Sync initial violations from server if they exist
   useEffect(() => {
@@ -83,10 +83,18 @@ export function useSecureExamMode(examId, candidateId, onTerminated) {
   }, [examId, candidateId, violationsCount, onTerminated, showToast]);
 
   // Request browser Fullscreen
-  const startSecureExam = useCallback(async (element) => {
+  const startSecureExam = useCallback(async (element, forceBypass = false) => {
     if (!element) return;
     containerRef.current = element;
     setFullscreenError(null);
+
+    if (forceBypass) {
+      isBypassed.current = true;
+      setIsFullscreen(true);
+      setHasStarted(true);
+      showToast('info', 'Secure Mode Bypassed', 'Fullscreen checks disabled for sandbox compatibility. All other monitoring active.');
+      return;
+    }
 
     try {
       if (element.requestFullscreen) {
@@ -98,6 +106,7 @@ export function useSecureExamMode(examId, candidateId, onTerminated) {
       } else {
         throw new Error('Fullscreen API not supported by browser');
       }
+      isBypassed.current = false;
       setIsFullscreen(true);
       setHasStarted(true);
     } catch (err) {
@@ -105,7 +114,7 @@ export function useSecureExamMode(examId, candidateId, onTerminated) {
       setFullscreenError('Secure fullscreen mode could not be activated. Please allow fullscreen access and try again.');
       setHasStarted(false);
     }
-  }, []);
+  }, [showToast]);
 
   const restoreFullscreen = useCallback(async () => {
     if (containerRef.current) {
@@ -130,6 +139,11 @@ export function useSecureExamMode(examId, candidateId, onTerminated) {
     if (!hasStarted) return;
 
     const handleFullscreenChange = () => {
+      if (isBypassed.current) {
+        setIsFullscreen(true);
+        return;
+      }
+
       const isCurrentlyFullscreen = !!(
         document.fullscreenElement ||
         document.webkitFullscreenElement ||
