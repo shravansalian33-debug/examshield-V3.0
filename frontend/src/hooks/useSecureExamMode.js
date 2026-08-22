@@ -13,6 +13,7 @@ export function useSecureExamMode(examId, candidateId, onTerminated) {
   const [fullscreenError, setFullscreenError] = useState(null);
   const [lastViolationReason, setLastViolationReason] = useState(null);
 
+  const { showToast } = useNotification();
   const lastViolationTime = useRef(0);
   const containerRef = useRef(null);
   const isBypassed = useRef(false);
