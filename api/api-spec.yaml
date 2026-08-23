@@ -13,6 +13,8 @@ info:
 servers:
   - url: http://localhost:3000
     description: Development server
+  - url: https://examshield-v2-0.onrender.com
+    description: Production server
 
 tags:
   - name: Auth
